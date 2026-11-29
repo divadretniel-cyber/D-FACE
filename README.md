@@ -1,6 +1,9 @@
-# D-FACE – firmware
 
-Firmware for **D-FACE**, an 8-in / 8-out USB audio interface built around a **WCH CH32H417** dual-core RISC-V MCU
+
+
+
+# D-FACE 
+**D-FACE**, an 8-in / 8-out USB audio interface built around a **WCH CH32H417** dual-core RISC-V MCU
 and a **Raspberry Pi RP2354** that handles the audio I/O and DSP.
 
 - USB Audio Class 2, 8 × 8 channels at 48 or 96 kHz (class compliant, no driver on Windows 10+), plus a USB serial console
