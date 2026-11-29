@@ -47,7 +47,7 @@ typedef struct
 } eth_stats_t;
 extern eth_stats_t g_eth_stats;
 void Eth_PrintStatus(void);
-void Eth_PhyCmd(int mode);
-void Eth_SetPara(uint32_t v);        /* console Eq<hex>: undocumented PHY analog value (WCH 0xC2000) */           /* console Ex<n>: PHY experiments, see eth.c */
+void Eth_PhyCmd(int mode);           /* console Ex<n>: PHY diagnostics, see eth.c */
+void Eth_SetPara(uint32_t v);        /* console Eq<hex>: undocumented PHY analog value (WCH 0xC2000) */
 
 #endif

@@ -393,8 +393,11 @@ void Eth_Poll(void)
     for (uint32_t i = 0; i < NTX; i++) tx_collect(i);
 }
 
-/* PHY experiments (console Ex<n>): 0 = advertise 10/100 + restart AN, 1 = advertise 100 only,
- * 2 = PHY power-down 3 s then 0 (the partner sees a real link loss), 3 = force 100M full duplex */
+/* PHY diagnostics (console Ex<n>): 0 = advertise 10/100 + restart AN, 1 = advertise 100 only,
+ * 2 = PHY power-down 3 s then 0 (the partner sees a real link loss), 3 = force 100M full duplex,
+ * 4 = test burst on/off (broadcast EtherType 0x88B5 every 10 ms).
+ * Written while 100M did not come up on the direct cable to a PC (fixed 2026-11-29 by turning off EEE / Green
+ * Ethernet / flow control on the PC's NIC); 0 and 2 remain useful to re-test link negotiation. */
 void Eth_PhyCmd(int mode)
 {
     phy_wr(0x1F, PHY_REG_PAGE0);
