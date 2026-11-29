@@ -11,7 +11,7 @@ and a **Raspberry Pi RP2354** that handles the audio I/O and DSP.
 - Routing, output filters, parametric EQ with presets, direct monitor, loudness meter
 - Front panel: 1.69" display with rotary encoder menu, LED VU meters / visualizer, real-time analyzer
 - Browser settings page (`settings.html`, Web Serial) and browser firmware updater (`updater.html`)
-- Ethernet AES67 / RAVENNA: experimental (works at 10 Mbit/s so far)
+- Ethernet AES67 / RAVENNA (8 channels each way at 100 Mbit/s, PTP slave or master, NMOS discovery): experimental
 - The firmware was mostly written with claude code.
 
 ![Front](Pictures/1795944679656.jpg)

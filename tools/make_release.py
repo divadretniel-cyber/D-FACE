@@ -85,7 +85,9 @@ def main():
 
     out = os.path.join(a.out, f'AIF-{version}')
     os.makedirs(out, exist_ok=True)
-    built = datetime.datetime.now().replace(microsecond=0).isoformat()
+    # build time = newest image, not "now": re-packaging unchanged images gives a byte-identical bundle
+    newest_img = max(os.path.getmtime(img) for img, _ in IMAGES.values() if os.path.exists(img))
+    built = datetime.datetime.fromtimestamp(newest_img).replace(microsecond=0).isoformat()
     bundle = os.path.join(out, f'AIF-{version}.aifw')
     hdr = aifw.write(bundle, version, built, layout, imgs)
     aifw.read(bundle)                                       # round-trip self-check
