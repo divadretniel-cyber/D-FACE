@@ -12,6 +12,12 @@ and a **Raspberry Pi RP2354** that handles the audio I/O and DSP.
 - Front panel: 1.69" display with rotary encoder menu, LED VU meters / visualizer, real-time analyzer
 - Browser settings page (`settings.html`, Web Serial) and browser firmware updater (`updater.html`)
 - Ethernet AES67 / RAVENNA: experimental (works at 10 Mbit/s so far)
+  
+## Usage
+
+All necessary functions can be accessed via the encoder and the display. 
+But for faster controls the interface can be controlled via (`settings.html`, Web Serial).
+The xlr output on each connector can be selected in software, either analog (4 ch) or digital AES/EBU (8 ch).
 
 ## Install the firmware
 
