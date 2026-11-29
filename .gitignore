@@ -1,0 +1,9 @@
+# build output
+obj/
+build/
+release/
+*.o
+*.d
+__pycache__/
+# IDE state
+.mrs/

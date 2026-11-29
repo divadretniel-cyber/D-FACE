@@ -1,0 +1,30 @@
+; ---------------------------------------------------------------------------
+; aes.pio - four AES3 outputs from ONE state machine (pio2).
+;
+; The biphase-mark coding is done in software (aes.c, same scheme as USB_Test/src/aes3.c):
+; every bit shifted out here is already a line level ("chip" = half a bit cell). Each OUT
+; drives all four pins at once (GPIO0..3 = AES1..4 -> CA-IF4820 DI), so one 32-bit word
+; carries 8 chip times x 4 outputs and the four streams stay exactly in step.
+;
+; Word layout (shift left, autopull 32): chip c (0..7, first sent = 0) of output k sits at
+; bit 28 - 4c + k (OUT takes OSR[31:28]; its bit 0 goes to the base pin = AES1).
+; SM clock = chip rate = 128 x fs = 6.144 MHz at 48 kHz = clk_sys 294.912 MHz / 48 (/ 24 at 96 kHz).
+; ---------------------------------------------------------------------------
+.program aes_tx4
+.wrap_target
+    out pins, 4
+.wrap
+
+% c-sdk {
+static inline void aes_tx4_program_init(PIO pio, uint sm, uint offset, uint pin_base) {
+    for (uint i = 0; i < 4; i++) pio_gpio_init(pio, pin_base + i);
+    pio_sm_set_pins_with_mask(pio, sm, 0, 0xFu << pin_base);
+    pio_sm_set_consecutive_pindirs(pio, sm, pin_base, 4, true);
+
+    pio_sm_config c = aes_tx4_program_get_default_config(offset);
+    sm_config_set_out_pins(&c, pin_base, 4);
+    sm_config_set_out_shift(&c, false, true, 32);   // MSB first, autopull @32
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
+    pio_sm_init(pio, sm, offset, &c);
+}
+%}

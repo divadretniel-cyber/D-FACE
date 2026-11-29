@@ -1,0 +1,96 @@
+; dac_tdm - TDM8 output to the PCM3168A DAC (DIN1), RP2354 is the clock master.
+;
+; Pins: OUT = GPIO9 (DIN1_DAC), side-set base = GPIO10 (BCK_DAC), base+1 = GPIO11 (LRCK_DAC).
+; Frame: 256 BCK = 8 slots x 32 bit, MSB first, 24-bit sample left-aligned in each slot.
+; LRCK is high during the LAST bit of the frame (same as tdm8 on the MCU link), so the
+; MSB of channel 1 follows one BCK after the LRCK rising edge = PCM3168A "24-bit I2S mode
+; TDM format" (FMTDA = 0110), single rate (SRDA = 01), SCKI 12.288 MHz = 256 fS = fBCK.
+;
+; Data and LRCK change with BCK falling, the DAC samples on BCK rising.
+; 2 instructions per bit, clkdiv 12 at clk_sys 294.912 MHz -> BCK 12.288 MHz, 50 % duty.
+; Y holds the constant 254 (loaded by dac_tdm_program_init), X counts bits 0..254.
+
+.program dac_tdm
+.side_set 2                         ; bit0 = BCK, bit1 = LRCK
+
+.wrap_target
+public bitloop:                     ; bits 0..254
+    out pins, 1         side 0b00   ; BCK falling: new data bit
+    jmp x-- bitloop     side 0b01   ; BCK rising: DAC samples
+    out pins, 1         side 0b10   ; bit 255: LRCK high
+    mov x, y            side 0b11
+.wrap
+
+; dac_tdm2 - 96 kHz: PCM3168A DUAL RATE (SRDA = 10, SCKI 12.288 MHz = 128 fS). TDM on two lines,
+; DIN1 = ch 1-4 and DIN2 = ch 5-8, 128 BCK per frame each, same BCK (12.288 MHz) and LRCK
+; shape as dac_tdm. OUT base = GPIO8 (DIN2), 2 pins: each OUT takes OSR[31:30], bit 31 -> GPIO9
+; (DIN1), bit 30 -> GPIO8 (DIN2), so the producer (tdm.c) bit-interleaves ch n / ch n+4.
+; Y holds 126.
+.program dac_tdm2
+.side_set 2
+
+.wrap_target
+public bitloop:                     ; bits 0..126
+    out pins, 2         side 0b00
+    jmp x-- bitloop     side 0b01
+    out pins, 2         side 0b10   ; bit 127: LRCK high
+    mov x, y            side 0b11
+.wrap
+
+% c-sdk {
+/* Shared init for dac_tdm (1 data pin, y = 254) and dac_tdm2 (2 data pins from DIN2, y = 126).
+ * The pins of both programs (GPIO8..11) are always owned by this SM; unused DIN2 stays low. */
+static inline void dac_any_program_init(PIO pio, uint sm, pio_sm_config c, uint offset, uint entry,
+                                        uint data_pin, uint data_bits, uint din2_pin, uint bck_pin,
+                                        float clkdiv, uint32_t y)
+{
+    pio_gpio_init(pio, din2_pin);
+    pio_gpio_init(pio, din2_pin + 1);
+    pio_gpio_init(pio, bck_pin);
+    pio_gpio_init(pio, bck_pin + 1);
+    sm_config_set_out_pins(&c, data_pin, data_bits);
+    sm_config_set_sideset_pins(&c, bck_pin);
+    sm_config_set_out_shift(&c, false, true, 32);   /* MSB first, autopull */
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
+    sm_config_set_clkdiv(&c, clkdiv);
+    pio_sm_init(pio, sm, offset, &c);
+
+    uint32_t m = (3u << din2_pin) | (3u << bck_pin);
+    pio_sm_set_pins_with_mask(pio, sm, 0, m);
+    pio_sm_set_pindirs_with_mask(pio, sm, m, m);
+
+    pio_sm_put(pio, sm, y);
+    pio_sm_exec(pio, sm, pio_encode_pull(false, false));
+    pio_sm_exec(pio, sm, pio_encode_mov(pio_y, pio_osr));
+    pio_sm_exec(pio, sm, pio_encode_mov(pio_x, pio_osr));
+    pio_sm_exec(pio, sm, pio_encode_out(pio_null, 32));
+    pio_sm_exec(pio, sm, pio_encode_jmp(offset + entry));
+}
+
+static inline void dac_tdm_program_init(PIO pio, uint sm, uint offset, uint data_pin, uint bck_pin, float clkdiv)
+{
+    pio_gpio_init(pio, data_pin);
+    pio_gpio_init(pio, bck_pin);
+    pio_gpio_init(pio, bck_pin + 1);
+
+    pio_sm_config c = dac_tdm_program_get_default_config(offset);
+    sm_config_set_out_pins(&c, data_pin, 1);
+    sm_config_set_sideset_pins(&c, bck_pin);
+    sm_config_set_out_shift(&c, false, true, 32);   /* MSB first, autopull */
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
+    sm_config_set_clkdiv(&c, clkdiv);
+    pio_sm_init(pio, sm, offset, &c);
+
+    uint32_t m = (1u << data_pin) | (3u << bck_pin);
+    pio_sm_set_pins_with_mask(pio, sm, 0, m);
+    pio_sm_set_pindirs_with_mask(pio, sm, m, m);
+
+    /* Y = X = 254, then empty the OSR so the first 'out' autopulls real data */
+    pio_sm_put(pio, sm, 254);
+    pio_sm_exec(pio, sm, pio_encode_pull(false, false));
+    pio_sm_exec(pio, sm, pio_encode_mov(pio_y, pio_osr));
+    pio_sm_exec(pio, sm, pio_encode_mov(pio_x, pio_osr));
+    pio_sm_exec(pio, sm, pio_encode_out(pio_null, 32));
+    pio_sm_exec(pio, sm, pio_encode_jmp(offset + dac_tdm_offset_bitloop));
+}
+%}

@@ -1,0 +1,104 @@
+; tdm8 - full-duplex TDM8 master for the RP2354 <-> CH32H417 link (final board).
+;
+; Pins: side-set base = GPIO19 (BCK), base+1 = GPIO20 (FS/"LRCK"),
+;       OUT = GPIO21 (data to the MCU, SAI_SD_B), IN = GPIO22 (data from the MCU, SAI_SD_A).
+; Frame: 8 slots x 32 bit = 256 BCK, MSB first. FS is a 1-bit-wide high pulse during the
+; LAST bit of the frame (MCU SAI: FS_StartFrame, active high, FSOffset = BeforeFirstBit).
+;
+; Edges (measured on the board 2026-11-11): RP changes DATA and FS together with BCK
+; FALLING and samples the MCU's data with BCK RISING. MCU SAI: CKSTR=0
+; (SAI_ClockStrobing_FallingEdge), FS_StartFrame, active high, FSOffset BeforeFirstBit.
+; With data changing on BCK rising instead, CKSTR=0 never syncs and CKSTR=1 reads garbage.
+;
+; Every bit is exactly 4 instructions (2 high, 2 low) -> 50 % duty, clkdiv 3 at
+; clk_sys 294.912 MHz gives BCK 12.288 MHz (clkdiv 6) = 48 kHz frames, 24.576 MHz (clkdiv 3) = 96 kHz. The second instruction of
+; each half is used for loop bookkeeping, so BCK never stalls.
+; Y counts slots 0..6 (set to 6 at the end of each frame), X counts bits inside a slot.
+
+.program tdm8
+.side_set 2                         ; bit0 = BCK, bit1 = FS
+
+.wrap_target
+public slot_start:                  ; bit 0 of slots 0..6
+    out pins, 1         side 0b00   ; BCK falling: new data bit
+    set x, 29           side 0b00
+    in pins, 1          side 0b01   ; BCK rising: sample MCU data
+    nop                 side 0b01
+bitloop:                            ; bits 1..30
+    out pins, 1         side 0b00
+    nop                 side 0b00
+    in pins, 1          side 0b01
+    jmp x-- bitloop     side 0b01
+                                    ; bit 31 of slots 0..6
+    out pins, 1         side 0b00
+    nop                 side 0b00
+    in pins, 1          side 0b01
+    jmp y-- slot_start  side 0b01
+slot7:                              ; bit 0 of slot 7
+    out pins, 1         side 0b00
+    set x, 29           side 0b00
+    in pins, 1          side 0b01
+    nop                 side 0b01
+s7loop:                             ; bits 1..30 of slot 7
+    out pins, 1         side 0b00
+    nop                 side 0b00
+    in pins, 1          side 0b01
+    jmp x-- s7loop      side 0b01
+                                    ; bit 31 of slot 7 = last bit of the frame: FS high
+    out pins, 1         side 0b10
+    set y, 6            side 0b10
+    in pins, 1          side 0b11
+    irq set 4           side 0b11   ; frame boundary marker for spi_out (no timing cost)
+.wrap
+
+; spi_out - RP -> MCU audio data for SPI4 slave on the MCU (software-only
+; replacement for SAI Block A, whose synchronous mode never gets a clock on this
+; board). Clock on GPIO28 (net U1_RX -> MCU PE2 =
+; SPI4_SCK), data on GPIO27 (net IRQ -> MCU PE5 = SPI4_MISO, 1-line bidi RX).
+; Same 4-cycle bit timing as tdm8 (data changes with the clock falling, MCU samples
+; on rising: CPOL=0, CPHA=0). Starts on tdm8's frame-start IRQ, so the first bit is
+; slot 0's MSB and the stream stays word/slot aligned as long as it runs.
+.program spi_out
+.side_set 1
+    wait 1 irq 4        side 0
+.wrap_target
+    out pins, 1         side 0 [1]
+    nop                 side 1 [1]
+.wrap
+
+% c-sdk {
+static inline void tdm8_program_init(PIO pio, uint sm, uint offset, uint bck_pin, uint out_pin, uint in_pin, float clkdiv)
+{
+    pio_gpio_init(pio, bck_pin);
+    pio_gpio_init(pio, bck_pin + 1);
+    pio_gpio_init(pio, out_pin);
+    pio_gpio_init(pio, in_pin);                   /* also clears the pad isolation latch */
+    gpio_set_pulls(in_pin, false, true);          /* weak pull-down until the MCU drives it */
+
+    pio_sm_config c = tdm8_program_get_default_config(offset);
+    sm_config_set_sideset_pins(&c, bck_pin);
+    sm_config_set_out_pins(&c, out_pin, 1);
+    sm_config_set_in_pins(&c, in_pin);
+    sm_config_set_out_shift(&c, false, true, 32); /* MSB first, autopull */
+    sm_config_set_in_shift(&c, false, true, 32);  /* MSB first, autopush */
+    sm_config_set_clkdiv(&c, clkdiv);
+    pio_sm_init(pio, sm, offset, &c);
+
+    uint32_t outs = (3u << bck_pin) | (1u << out_pin);
+    pio_sm_set_pins_with_mask(pio, sm, 0, outs);
+    pio_sm_set_pindirs_with_mask(pio, sm, outs, outs | (1u << in_pin));
+
+    pio_sm_exec(pio, sm, pio_encode_set(pio_y, 6));
+    pio_sm_exec(pio, sm, pio_encode_jmp(offset + tdm8_offset_slot_start));
+}
+
+static inline void spi_out_program_init(PIO pio, uint sm, uint offset, uint data_pin, uint clk_pin, float clkdiv)
+{
+    pio_sm_config c = spi_out_program_get_default_config(offset);
+    sm_config_set_out_pins(&c, data_pin, 1);
+    sm_config_set_sideset_pins(&c, clk_pin);
+    sm_config_set_out_shift(&c, false, true, 32);  /* MSB first, autopull */
+    sm_config_set_clkdiv(&c, clkdiv);
+    pio_sm_init(pio, sm, offset, &c);
+}
+%}

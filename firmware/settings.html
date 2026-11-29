@@ -1,0 +1,1759 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Audio Interface Settings</title>
+<!--
+  Settings page for the CH32H417 / RP2354 audio interface.
+  Open this file in Chrome or Edge (Web Serial API) and press "Connect", then pick the
+  interface's USB serial port (VID 1209, PID A417; A418 in network-audio mode). Protocol: '@' lines on the USB console,
+  see V3F/User/main.c web_cmd(). The port can only be used by one program at a time:
+  disconnect here before using term.py / usbflash.py.
+-->
+<style>
+  :root {
+    --bg: #0f1115; --card: #171a21; --card2: #1d212a; --line: #2a2f3a; --text: #e6e8ec; --dim: #8b93a3;
+    --acc: #3fb6ff; --ok: #3ddc84; --warn: #ffb020; --bad: #ff4d4f;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 "Segoe UI", system-ui, sans-serif; }
+  header { position: sticky; top: 0; z-index: 5; display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+           padding: 10px 16px; background: #0b0d11ee; border-bottom: 1px solid var(--line); backdrop-filter: blur(6px); }
+  header h1 { font-size: 16px; margin: 0 8px 0 0; font-weight: 600; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--bad); display: inline-block; }
+  .dot.on { background: var(--ok); }
+  #status { color: var(--dim); }
+  .spacer { flex: 1; }
+  button { background: var(--card2); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+           padding: 6px 12px; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--acc); }
+  button.primary { background: var(--acc); color: #001018; border-color: var(--acc); font-weight: 600; }
+  button.danger { border-color: var(--bad); color: var(--bad); }
+  button:disabled { opacity: .4; cursor: default; }
+  .layout { display: flex; align-items: flex-start; max-width: 1500px; margin: 0 auto; }
+  nav { position: sticky; top: 53px; flex: 0 0 190px; padding: 16px 0 16px 16px; display: flex; flex-direction: column; gap: 2px; }
+  nav button { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: none;
+               border: 0; border-left: 3px solid transparent; border-radius: 0 6px 6px 0; padding: 9px 12px;
+               color: var(--dim); font-weight: 500; }
+  nav button:hover { color: var(--text); background: var(--card); border-color: transparent; }
+  nav button.active { color: var(--text); background: var(--card); border-left-color: var(--acc); }
+  nav svg { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.8;
+            stroke-linecap: round; stroke-linejoin: round; }
+  main { flex: 1; min-width: 0; padding: 16px; }
+  .panel { display: none; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); align-items: start; }
+  .panel.active { display: grid; }
+  .ptitle { grid-column: 1 / -1; font-size: 20px; font-weight: 600; margin: 2px 0 -4px; }
+  .panel.two.active { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
+  @media (max-width: 1000px) { .panel.two.active { grid-template-columns: 1fr; } }
+  .psub { grid-column: 1 / -1; display: flex; align-items: center; gap: 24px; min-height: 34px; margin-top: 6px;
+          padding-bottom: 6px; border-bottom: 1px solid var(--line); font-size: 15px; font-weight: 600; }
+  .psub .row { font-weight: 400; font-size: 14px; }
+  .psub .row label { color: var(--dim); }
+  .cpair { display: flex; align-items: center; gap: 8px; }
+  .cpair input[type=color] { flex: none; width: 36px; height: 26px; border: 1px solid var(--line); border-radius: 6px;
+                             background: none; padding: 1px; cursor: pointer; }
+  .cpair .grad { flex: 1; margin: 0; height: 14px; }
+  .cpair input[type=range] { flex: 1; min-width: 0; }
+  main.off .card:not(.meters) { opacity: .45; pointer-events: none; }
+  .subgrid { display: grid; gap: 4px 22px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+  .subgrid > div { border-top: 1px solid var(--line); padding-top: 2px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .card.wide { grid-column: 1 / -1; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 0 0 10px; }
+  .card h3 { font-size: 12px; color: var(--dim); margin: 14px 0 6px; font-weight: 600; }
+  .row { display: grid; grid-template-columns: 130px 1fr 78px; gap: 10px; align-items: center; min-height: 32px; }
+  .row label { color: var(--dim); }
+  .row .val { text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--acc); }
+  select { width: 100%; background: var(--card2); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+           padding: 4px 6px; font: inherit; }
+  .sw { position: relative; width: 40px; height: 22px; justify-self: start; }
+  .sw input { opacity: 0; width: 0; height: 0; }
+  .sw span { position: absolute; inset: 0; background: #333a46; border-radius: 22px; cursor: pointer; transition: .15s; }
+  .sw span::before { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; background: #ccd;
+                     border-radius: 50%; transition: .15s; }
+  .sw input:checked + span { background: var(--acc); }
+  .sw input:checked + span::before { transform: translateX(18px); background: #fff; }
+  .sw.red input:checked + span { background: var(--bad); }
+  .swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 6px; }
+  .cp { display: flex; gap: 8px; align-items: center; }
+  .cp input[type=color] { width: 44px; height: 28px; border: 1px solid var(--line); border-radius: 6px; background: none; padding: 1px; cursor: pointer; }
+  .pre { display: flex; flex-wrap: wrap; gap: 3px; }
+  .pre span { width: 12px; height: 12px; border-radius: 3px; cursor: pointer; border: 1px solid #0006; }
+  .pre span:hover { outline: 1px solid #fff; }
+  .grad { height: 12px; border-radius: 4px; margin: 4px 0 2px; border: 1px solid var(--line); }
+  .cols2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; }
+  /* header volume */
+  .hvol { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+  .hvol .row { grid-template-columns: auto 120px 62px; gap: 8px; min-height: 0; }
+  .hvol .row label { color: var(--text); }
+  .hvol.off { opacity: .35; pointer-events: none; }
+  #rateTag { color: var(--dim); font-variant-numeric: tabular-nums; }
+  /* outputs table */
+  .twrap { overflow-x: auto; }
+  table.outs { width: 100%; border-collapse: collapse; white-space: nowrap; }
+  table.outs th { text-align: left; color: var(--dim); font-weight: 500; font-size: 12px; padding: 4px 6px; }
+  table.outs th[title] { cursor: help; text-decoration: underline dotted #fff4; text-underline-offset: 3px; }
+  table.outs td { padding: 4px 6px; border-top: 1px solid var(--line); vertical-align: middle; }
+  table.outs tr.grp td { border-top: 0; padding: 14px 8px 4px; color: var(--dim); font-size: 12px; font-weight: 600;
+                         text-transform: uppercase; letter-spacing: .06em; }
+  table.outs td.nm { font-weight: 500; }
+  table.outs select { width: auto; min-width: 70px; }
+  table.outs td.mini input[type=range] { width: 76px; vertical-align: middle; }
+  table.outs td.mini .mv { display: inline-block; width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
+  table.outs td.lk { border-top: 1px solid var(--line); text-align: center; }
+  table.outs input[type=checkbox] { accent-color: var(--acc); width: 16px; height: 16px; vertical-align: middle; }
+  .fbtn { padding: 3px 8px; min-width: 100px; text-align: left; font-variant-numeric: tabular-nums; }
+  .fbtn.off { color: var(--dim); }
+  .lkbtn { padding: 4px 8px; color: var(--dim); }
+  .lkbtn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; vertical-align: -3px; }
+  .lkbtn.on { color: var(--acc); border-color: var(--acc); }
+  .lkbtn.part { color: var(--warn); border-color: var(--warn); }
+  .badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 4px; border: 1px solid var(--line);
+           color: var(--dim); cursor: pointer; }
+  .badge.on { color: #001018; background: var(--acc); border-color: var(--acc); }
+  .badge.warn { color: #1a1000; background: var(--warn); border-color: var(--warn); }
+  #pop { position: absolute; z-index: 8; width: 320px; background: var(--card2); border: 1px solid var(--acc);
+         border-radius: 8px; padding: 10px 12px; box-shadow: 0 8px 28px #000a; }
+  #pop .ph { font-weight: 600; margin-bottom: 6px; }
+  #pop .row { grid-template-columns: 76px 1fr 62px; }
+  .clip { color: var(--bad) !important; font-weight: 700; }
+  .devrow { display: grid; grid-template-columns: 130px 1fr; gap: 10px; min-height: 28px; align-items: center; }
+  .devrow span:first-child { color: var(--dim); }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chk { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+  .chk label { display: flex; gap: 6px; align-items: center; color: var(--text); min-width: 90px; }
+  .chk input { accent-color: var(--acc); width: 16px; height: 16px; }
+  .mrow { display: grid; grid-template-columns: 70px 1fr 64px; gap: 10px; align-items: center; margin: 6px 0; }
+  .bar { position: relative; height: 14px; background: #222733; border-radius: 4px; overflow: hidden; }
+  .bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: linear-gradient(90deg, #2ecc71, #f1c40f 75%, #e74c3c); }
+  .bar b { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; left: 0; }
+  canvas#rta { width: 100%; height: 170px; display: block; background: #0c0e12; border-radius: 6px; }
+  .note { color: var(--dim); font-size: 12px; margin-top: 8px; }
+  .hint { text-decoration: underline dotted #fff5; text-underline-offset: 3px; cursor: help; }
+  .big { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  /* loudness / correlation */
+  .src-row { max-width: 520px; margin-bottom: 6px; grid-template-columns: 130px 1fr 0; }
+  .bar.lu i { background: linear-gradient(90deg, #2e7d5b, #3ddc84 70%, #f1c40f 88%, #e74c3c); }
+  .bar.lu b { background: #ffffffb0; width: 2px; }
+  .lu-int { display: flex; align-items: flex-end; gap: 22px; flex-wrap: wrap; margin: 10px 0 6px; }
+  .lu-int .big.small { font-size: 16px; }
+  .lu-int button { margin-left: auto; }
+  .corr-track { position: relative; height: 16px; background: #222733; border-radius: 4px; overflow: hidden; }
+  .corr-track::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: #4a5262; }
+  .corr-track i { position: absolute; top: 0; bottom: 0; }
+  .corr-track b { position: absolute; top: -2px; bottom: -2px; width: 3px; margin-left: -1px; background: #fff; border-radius: 1px; }
+  .corr-scale { display: flex; justify-content: space-between; color: var(--dim); font-size: 11px; margin-top: 2px; }
+  /* parametric EQ */
+  .peq-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; background: var(--card2); color: var(--dim); }
+  .seg button.on { background: var(--acc); color: #001018; font-weight: 600; }
+  .dimtxt { color: var(--dim); min-width: 24px; }
+  .peq-outs { margin: 4px 0 10px; }
+  .peq-pre { max-width: 420px; margin-bottom: 8px; }
+  .peq-outs label.dis { opacity: .45; }
+  canvas#peqCv { width: 100%; height: 320px; display: block; background: #0c0e12; border-radius: 6px; cursor: crosshair;
+                 touch-action: none; }
+  .peq-foot { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+  .peq-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .peq-low { margin-top: 6px; }
+  #peqInsp h3 { margin-top: 10px; }
+  #peqInsp .row { grid-template-columns: 70px 1fr 92px; }
+  #peqInsp input[type=number], .ae-params input, .ae-params select {
+    width: 100%; background: var(--card2); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+    padding: 4px 6px; font: inherit; }
+  .prow { display: grid; grid-template-columns: 22px 1fr auto auto auto; gap: 6px; align-items: center; min-height: 34px; }
+  .prow .pn { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .prow .pn.empty { color: var(--dim); font-style: italic; }
+  .prow .pn.act { color: var(--acc); font-weight: 600; }
+  .acttag { margin-left: 8px; font-size: 11px; font-weight: 500; color: #001018; background: var(--acc); border-radius: 4px; padding: 1px 6px; }
+  .prow button { padding: 4px 10px; }
+  textarea#peqTxt { width: 100%; margin-top: 8px; background: #0c0e12; color: var(--text); border: 1px solid var(--line);
+                    border-radius: 6px; padding: 8px; font: 12px/1.4 ui-monospace, Consolas, monospace; }
+  #aeDrop { border: 1px dashed var(--line); border-radius: 8px; padding: 18px; text-align: center; color: var(--dim);
+            cursor: pointer; margin-bottom: 4px; }
+  #aeDrop.over { border-color: var(--acc); color: var(--text); }
+  .ae-params { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 12px; margin-top: 10px; }
+  .ae-params label { display: flex; flex-direction: column; gap: 3px; color: var(--dim); font-size: 12px; }
+  canvas#aeCv { width: 100%; height: 260px; display: block; background: #0c0e12; border-radius: 6px; margin-top: 10px; }
+  .ae-legend { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+  .ae-legend button { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; font-size: 12px; }
+  .ae-legend button.off { opacity: .4; }
+  .ae-legend i { width: 14px; height: 3px; display: inline-block; border-radius: 2px; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #222a; padding: 8px 14px;
+           border: 1px solid var(--line); border-radius: 8px; display: none; z-index: 9; }
+  @media (max-width: 760px) {
+    .layout { display: block; }
+    nav { top: 53px; z-index: 4; flex-direction: row; overflow-x: auto; padding: 8px 16px; background: var(--bg);
+          border-bottom: 1px solid var(--line); }
+    nav button { width: auto; flex: none; border-left: 0; border-bottom: 3px solid transparent; border-radius: 6px 6px 0 0; }
+    nav button.active { border-bottom-color: var(--acc); }
+    .panel { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 560px) { .row { grid-template-columns: 100px 1fr 64px; } .cols2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Audio Interface</h1>
+  <span class="dot" id="dot"></span><span id="status">not connected</span><span id="rateTag"></span>
+  <span class="spacer"></span>
+  <div class="hvol off" id="hvol"></div>
+  <button id="btnConnect" class="primary">Connect</button>
+</header>
+
+<div class="layout">
+<nav id="nav">
+  <button data-tab="levels"><svg viewBox="0 0 24 24"><path d="M4 20V10M9 20V4M14 20v-7M19 20V8"/></svg>Meters</button>
+  <button data-tab="inputs"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Inputs</button>
+  <button data-tab="outputs"><svg viewBox="0 0 24 24"><path d="M4 6h5l6 12h5M4 18h5l2-4M15 6h5M13 10l2-4"/></svg>Outputs</button>
+  <button data-tab="eq"><svg viewBox="0 0 24 24"><path d="M3 15c3 0 4-8 9-8s5 10 9 10"/><path d="M3 20h18"/></svg>EQ</button>
+  <button data-tab="appearance"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Display &amp; LEDs</button>
+  <button data-tab="device"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 12h.01M11 12h6"/></svg>Device</button>
+</nav>
+
+<main id="main" class="off">
+  <div class="panel" data-tab="levels">
+    <div class="ptitle">Meters</div>
+    <section class="card wide meters">
+      <h2>Meters</h2>
+      <div class="cols2">
+        <div>
+          <div class="mrow"><span class="hint" title="Input level after the gain (dBFS). White line and number = held peak.">Input 1</span><div class="bar"><i id="mi0"></i><b id="mp0"></b></div><span class="val" id="mv0">-</span></div>
+          <div class="mrow"><span class="hint" title="Input level after the gain (dBFS). White line and number = held peak.">Input 2</span><div class="bar"><i id="mi1"></i><b id="mp1"></b></div><span class="val" id="mv1">-</span></div>
+          <div class="mrow"><span class="hint" title="RMS level of the signal on Line 1 (dBFS).">Line 1 RMS</span><div class="bar"><i id="mo0"></i></div><span class="val" id="mw0">-</span></div>
+          <div class="mrow"><span class="hint" title="RMS level of the signal on Line 2 (dBFS).">Line 2 RMS</span><div class="bar"><i id="mo1"></i></div><span class="val" id="mw1">-</span></div>
+          <div id="rtaSet"><h3>Analyzer</h3></div>
+        </div>
+        <div><canvas id="rta" width="560" height="170"></canvas><div class="note" id="rtaNote">RTA</div></div>
+      </div>
+    </section>
+    <section class="card" id="cLufs">
+      <h2>Loudness (LUFS, BS.1770 K-weighted)</h2>
+      <div class="mrow"><span class="hint" title="Loudness of the last 0.4 s. The white line is the target.">Momentary</span><div class="bar lu"><i id="luM"></i><b id="luTgtM"></b></div><span class="val" id="luMv">-</span></div>
+      <div class="mrow"><span class="hint" title="Loudness of the last 3 s. The white line is the target.">Short-term</span><div class="bar lu"><i id="luS"></i><b id="luTgtS"></b></div><span class="val" id="luSv">-</span></div>
+      <div class="lu-int">
+        <div><div class="note hint" title="Average loudness since the last reset, gated as in EBU R128 / BS.1770 (quiet passages do not count).">Integrated</div><div class="big" id="luI">-</div></div>
+        <div><div class="note hint" title="Highest momentary loudness since the last reset.">Max momentary</div><div class="big small" id="luMax">-</div></div>
+        <div><div class="note hint" title="Time since the last reset.">Measuring</div><div class="big small" id="luDur">0:00</div></div>
+        <button id="luReset">Reset</button>
+      </div>
+      <div class="row src-row"><label>Target</label><select id="luTgt"><option value="-14">-14 LUFS (streaming)</option>
+        <option value="-16">-16 LUFS</option><option value="-18">-18 LUFS</option><option value="-23">-23 LUFS (EBU R128)</option></select><span></span></div>
+    </section>
+    <section class="card" id="cCorr">
+      <h2>Correlation</h2>
+      <div class="corr"><div class="corr-track"><i id="corrBar"></i><b id="corrMark"></b></div>
+        <div class="corr-scale"><span>-1</span><span>0</span><span>+1</span></div></div>
+      <div class="lu-int"><div><div class="note">L / R correlation</div><div class="big" id="corrV">-</div></div>
+        <div class="note" id="corrNote">+1 = mono, 0 = wide / unrelated, below 0 = out of phase</div></div>
+    </section>
+  </div>
+
+  <div class="panel" data-tab="inputs">
+    <div class="ptitle">Inputs</div>
+    <section class="card" id="cIn0"><h2>Input 1</h2></section>
+    <section class="card" id="cIn1"><h2>Input 2</h2></section>
+  </div>
+
+  <div class="panel" data-tab="outputs">
+    <div class="ptitle">Outputs</div>
+    <section class="card wide" id="cOut"><h2>Outputs</h2></section>
+  </div>
+
+  <div class="panel" data-tab="eq">
+    <div class="ptitle">EQ</div>
+    <section class="card wide" id="cPeq">
+      <h2>Parametric EQ</h2>
+      <div class="peq-top">
+        <div class="seg" id="peqSet"><button data-s="0" class="on">Main</button><button data-s="1">Headphones</button></div>
+        <label class="sw"><input type="checkbox" id="peqOn"><span></span></label><span id="peqOnLbl" class="dimtxt">Off</span>
+        <span class="spacer"></span>
+        <span class="note" id="peqInfo"></span>
+      </div>
+      <div id="peqOuts" class="chk peq-outs"></div>
+      <div class="row peq-pre"><label>Preamp</label><input type="range" id="peqPreR" min="-18" max="0" step="0.5" value="0">
+        <span class="val" id="peqPreV">0.0 dB</span></div>
+      <canvas id="peqCv"></canvas>
+      <div class="peq-foot"><span class="note">drag a dot: frequency + gain &middot; mouse wheel: Q &middot; double-click: add band</span>
+        <span class="note" id="peqCur">&nbsp;</span></div>
+      <div class="peq-bar">
+        <button id="peqAdd">+ Add band</button><button id="peqDel" disabled>&minus; Remove</button>
+        <span class="note" id="peqCount"></span>
+        <span class="spacer"></span>
+        <button id="peqAutoBtn">Auto-EQ&hellip;</button><button id="peqTxtBtn">Import text&hellip;</button>
+        <button id="peqExp">Export</button><button id="peqImp">Import file</button>
+        <input type="file" id="peqFile" accept=".json,.txt,text/plain,application/json" hidden>
+      </div>
+      <div class="cols2 peq-low">
+        <div id="peqInsp"><div class="note" id="peqInspEmpty">Select a band on the plot (or add one) to edit it.</div></div>
+        <div id="peqPre"><h3>Presets (stored on the interface, also selectable on the device: Settings &rarr; EQ)</h3><div id="peqPreRows"></div></div>
+      </div>
+    </section>
+
+    <section class="card wide" id="cPeqTxt" hidden>
+      <h2>Import EQ text</h2>
+      <div class="note">Paste an AutoEQ / Equalizer APO / REW filter list, e.g.
+        <code>Filter 1: ON PK Fc 105 Hz Gain -2.6 dB Q 0.70</code> (PK, LSC / LS, HSC / HS; up to 12 filters).
+        A "Preamp:" line is ignored - set the preamp slider yourself if needed.</div>
+      <textarea id="peqTxt" rows="8" spellcheck="false"></textarea>
+      <div class="peq-bar"><span class="note" id="peqTxtNote"></span><span class="spacer"></span>
+        <button id="peqTxtCancel">Close</button><button class="primary" id="peqTxtApply">Apply to current set</button></div>
+    </section>
+
+    <section class="card wide" id="cPeqAuto" hidden>
+      <h2>Auto-EQ from a measurement</h2>
+      <div id="aeDrop">Drop a measurement <b>.txt</b> here (REW export: Freq Hz, SPL dB), or <b>click to browse</b></div>
+      <input id="aeFile" type="file" accept=".txt,.csv,.frd,text/plain" hidden>
+      <div class="peq-bar"><button id="aeDemo">Load demo</button><span class="note" id="aeMeta"></span></div>
+      <div class="ae-params">
+        <label>Range low Hz<input id="aeLo" type="number" value="20"></label>
+        <label>Range high Hz<input id="aeHi" type="number" value="20000"></label>
+        <label>Smoothing<select id="aeSmooth"><option value="3">1/3 oct</option><option value="6" selected>1/6 oct</option>
+          <option value="12">1/12 oct</option><option value="24">1/24 oct</option><option value="0">none</option></select></label>
+        <label>Target<select id="aeTmode"><option value="trend" selected>Follow trend</option><option value="flat">Flat</option></select></label>
+        <label>Trend width oct<input id="aeTrendW" type="number" value="1" step="0.25" min="0.25"></label>
+        <label>Tilt dB/oct (flat)<input id="aeTilt" type="number" value="0" step="0.1"></label>
+        <label>Max boost dB<input id="aeBoost" type="number" value="6" step="0.5"></label>
+        <label>Max cut dB<input id="aeCut" type="number" value="12" step="0.5"></label>
+        <label>Filters (&le; 12)<input id="aeNb" type="number" value="10" min="1" max="12"></label>
+        <label>Q min<input id="aeQmin" type="number" value="0.5" step="0.1"></label>
+        <label>Q max<input id="aeQmax" type="number" value="8" step="0.5"></label>
+        <label>Stop dB<input id="aeStop" type="number" value="0.5" step="0.1"></label>
+      </div>
+      <div class="peq-bar"><button class="primary" id="aeRun" disabled>Compute correction</button>
+        <span class="note" id="aeRunNote">Load a measurement to begin.</span></div>
+      <canvas id="aeCv"></canvas>
+      <div class="ae-legend" id="aeLegend">
+        <button data-k="raw"><i style="background:var(--dim)"></i>measured</button>
+        <button data-k="smoothed"><i style="background:var(--text)"></i>smoothed</button>
+        <button data-k="target"><i style="background:#9a7ad0"></i>target</button>
+        <button data-k="filters"><i style="background:var(--acc)"></i>EQ filters</button>
+        <button data-k="predicted"><i style="background:var(--ok)"></i>corrected</button>
+      </div>
+      <div class="note" id="aeStats"></div>
+      <div class="peq-bar"><span class="note">Apply replaces all bands of the current set.</span><span class="spacer"></span>
+        <button id="aeClose">Close</button><button class="primary" id="aeApply" disabled>Apply to current set</button></div>
+    </section>
+
+  </div>
+
+  <div class="panel two" data-tab="appearance">
+    <div class="ptitle">Display &amp; LEDs</div>
+    <div class="psub"><span>Display</span></div>
+    <section class="card" id="cScr"><h2>Screen</h2></section>
+    <section class="card" id="cRtaSet"><h2>RTA colors</h2></section>
+    <div class="psub"><span>LED strips</span><div class="hvol" id="ledBright"></div></div>
+    <section class="card" id="cInVu"><h2>Input meters &middot; strips B and C</h2></section>
+    <section class="card" id="cVu"><h2>Output meter &middot; strip A</h2></section>
+  </div>
+
+  <div class="panel" data-tab="device">
+    <div class="ptitle">Device</div>
+    <section class="card" id="cDev"><h2>Interface</h2>
+      <div class="devrow"><span>Firmware</span><span id="devFw">-</span></div>
+      <div class="devrow"><span>Audio source</span><span id="devSrc">-</span></div>
+      <div class="devrow"><span>Sample rate</span><span id="devRate">-</span></div>
+    </section>
+    <section class="card" id="cNet"><h2>Network audio (AES67)</h2></section>
+    <section class="card"><h2>Settings file</h2>
+      <div class="btns"><button id="btnBackup" disabled>Backup to file</button><button id="btnRestore" disabled>Restore from file</button></div>
+      <input type="file" id="fileRestore" accept=".json,application/json" hidden>
+      <div class="note">All settings including both EQ sets. EQ presets stay on the interface.</div>
+    </section>
+    <section class="card"><h2>Firmware update</h2>
+      <div class="btns"><button id="btnUpdate" class="danger" disabled>Restart into update mode</button></div>
+      <div class="note">Only needed for tools/usbflash.py. updater.html restarts the interface by itself. Audio stops.</div>
+    </section>
+  </div>
+</main>
+</div>
+<div id="pop" hidden></div>
+<div id="toast"></div>
+
+<script>
+"use strict";
+/* ---------------- constants (must match the firmware, V3F/User/ui.c) ---------------- */
+const COLORS = [["Red",255,0,0],["Orange",255,80,0],["Amber",255,150,0],["Yellow",255,255,0],["Lime",150,255,0],
+  ["Green",0,255,0],["Mint",0,255,120],["Cyan",0,255,255],["Sky",0,120,255],["Blue",0,0,255],["Violet",140,0,255],
+  ["Pink",255,0,140],["White",255,255,255]];
+const THEMES = ["Dark", "Cyan", "Amber", "Light", "Synth"];
+const OUTS = ["Line 1","Line 2","Line 3","Line 4","Line 5","Line 6","Phones L","Phones R"];
+const MON_OUTS = OUTS.concat(["AES 1","AES 2","AES 3","AES 4"]);
+const XLR_MODES = ["Line","AES 1/2","AES 3/4","AES 5/6","AES 7/8"];
+const SLOPES = ["Off","6 dB","12 dB","24 dB"];
+const VOL_MUTE = -161;
+const BACKUP_KEYS = ["theme","vol_line","vol_hp","out_trim","mon_amt","mon_src","mon_link","net_rate","in_src","in_gain","in_pad","in_48v","route","pol","xlr",
+  "flt","flt_link","flip","rta_fine","rta_agc","rta_head","ss_on","ss_delay","rta_peak","rta_src","led_bright","led_speed","ph_color","ph_level","ph_pulse","gain_color",
+  "gain_level","overlap","vis_range","vis_fall","vis_agc","vis_head","vis_weight","vis_peak","vu_col"];
+
+const fmtVol = v => v <= VOL_MUTE ? "Mute" : (v / 2).toFixed(1) + " dB";
+const fmtGain = v => (v > 0 ? "+" : "") + (v / 2).toFixed(1) + " dB";
+function freqText(i) {
+  const f = 20 * Math.pow(2, i / 12);
+  return f < 999.5 ? Math.round(f) + " Hz" : f < 9995 ? (f / 1000).toFixed(2) + "k" : (f / 1000).toFixed(1) + "k";
+}
+const rgbArr = v => [0, (v >> 16) & 255, (v >> 8) & 255, v & 255];      /* [_, r, g, b] like COLORS rows */
+const toHex = v => "#" + (v & 0xFFFFFF).toString(16).padStart(6, "0");
+function colorText(v) {                       /* same naming as the device (Hue n / White / Custom) */
+  const [, r, g, b] = rgbArr(v), mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  if (mx === mn) return r === 255 ? "White" : "Grey";
+  if (mx !== 255 || mn !== 0) return "Custom";
+  const d = mx - mn; let h = mx === r ? 60 * (g - b) / d : mx === g ? 120 + 60 * (b - r) / d : 240 + 60 * (r - g) / d;
+  return "Hue " + Math.trunc(h < 0 ? h + 360 : h);
+}
+function vuMix(c, j, n) {                      /* same gradient as the firmware vu_mix() */
+  const top = rgbArr(c[0]), bot = rgbArr(c[1]);
+  const t = n > 1 ? 100 * j / (n - 1) : 100;
+  let m = c[2] === 0 ? (t >= c[3] ? 1 : 0) : Math.min(1, Math.max(0, (t - c[3]) / c[2]));
+  return [1, 2, 3].map(k => Math.round(bot[k] + (top[k] - bot[k]) * m));
+}
+
+/* ---------------- state + serial ---------------- */
+let st = null, port = null, writer = null, reader = null, connected = false;
+let waitM = false, waitGet = false, lastGetAt = 0, pollTimer = null, lastM = null, netMode = false;
+const ctls = [];                               /* {el, key, idx, update(st)} */
+let busyEl = null, busyUntil = 0;              /* control the user is touching: not overwritten */
+
+function toast(msg, ms = 2500) {
+  const t = document.getElementById("toast"); t.textContent = msg; t.style.display = "block";
+  clearTimeout(toast.tm); toast.tm = setTimeout(() => t.style.display = "none", ms);
+}
+function setStatus(txt, on) {
+  document.getElementById("status").textContent = txt;
+  document.getElementById("dot").classList.toggle("on", !!on);
+  document.getElementById("main").classList.toggle("off", !on);
+  document.getElementById("hvol").classList.toggle("off", !on);
+  if (!on) document.getElementById("rateTag").textContent = "";
+  for (const id of ["btnBackup", "btnRestore", "btnUpdate"]) document.getElementById(id).disabled = !on;
+  document.getElementById("btnConnect").textContent = on ? "Disconnect" : "Connect";
+}
+
+let wq = Promise.resolve();
+function send(line) {
+  if (!writer) return;
+  const data = new TextEncoder().encode("@" + line + "\n");
+  wq = wq.then(() => writer.write(data)).catch(e => console.warn(e));
+}
+
+async function connect() {
+  if (!("serial" in navigator)) { alert("This browser has no Web Serial API. Use Chrome or Edge."); return; }
+  try {
+    port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x1209, usbProductId: 0xA417 }, { usbVendorId: 0x1209, usbProductId: 0xA418 }] });
+    await port.open({ baudRate: 115200 });
+    await port.setSignals({ dataTerminalReady: true, requestToSend: true });
+  } catch (e) { if (e.name !== "NotFoundError") alert("Could not open the port: " + e.message); port = null; return; }
+  writer = port.writable.getWriter();
+  try { netMode = port.getInfo().usbProductId === 0xA418; } catch (e) { netMode = false; }
+  connected = true;
+  setStatus("connecting...", false);
+  readLoop();
+  send("hello"); send("get"); send("eq");
+  pollTimer = setInterval(poll, 16);           /* up to ~60 meter frames/s, one request in flight */
+}
+
+async function disconnect() {
+  connected = false;
+  clearInterval(pollTimer);
+  try { if (reader) await reader.cancel(); } catch (e) {}
+  try { if (writer) { writer.releaseLock(); } } catch (e) {}
+  try { if (port) await port.close(); } catch (e) {}
+  port = writer = reader = null; waitM = waitGet = false;
+  setStatus("not connected", false);
+}
+
+async function readLoop() {
+  const dec = new TextDecoder();
+  let buf = "";
+  try {
+    while (port && port.readable && connected) {
+      reader = port.readable.getReader();
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let nl;
+          while ((nl = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1); if (line) onLine(line); }
+          if (buf.length > 8192) buf = buf.slice(-4096);
+        }
+      } finally { reader.releaseLock(); }
+    }
+  } catch (e) { console.warn(e); }
+  if (connected) { await disconnect(); toast("Connection lost"); }
+}
+
+function onLine(line) {
+  if (!line.startsWith("@")) return;            /* normal console output */
+  const tag = line.slice(0, 2), body = line.slice(3);
+  if (tag === "@h") { const fw = body.replace(/^hi aif1 /, ""); setStatus("connected", true);
+                      document.getElementById("devFw").textContent = fw || "-"; render(); }
+  else if (tag === "@J") { waitGet = false; try { st = JSON.parse(body); render(); } catch (e) { console.warn(e, body); } }
+  else if (tag === "@M") {
+    waitM = false;
+    try { const m = JSON.parse(body); lastM = m; scheduleDraw(); LOUD.feed(m);
+          if (st && m.rev !== st.rev && !waitGet && performance.now() - lastGetAt > 250) getAll(); } catch (e) {}
+  }
+  else if (tag === "@Q") { try { PEQ.onJson(JSON.parse(body)); } catch (e) { console.warn(e, body); } }
+  else if (tag === "@e") toast("Device: " + line.slice(1));
+}
+let drawPending = false;                       /* draw once per screen frame, newest data */
+function scheduleDraw() {
+  if (drawPending) return;
+  drawPending = true;
+  requestAnimationFrame(() => { drawPending = false; if (lastM) drawMeters(lastM); });
+}
+function getAll() { waitGet = true; lastGetAt = performance.now(); send("get"); send("eq"); }
+let pollSent = 0;
+function poll() {                              /* one meter request in flight at a time (1 s timeout) */
+  if (!connected) return;
+  const now = performance.now();
+  if (waitM && now - pollSent < 1000) return;
+  waitM = true; pollSent = now; send("m");
+}
+
+/* set a value: st updated locally, one "@set" line (sliders throttled to ~25/s) */
+const thr = new Map();
+function setVal(key, idx, v, immediate) {
+  if (!st) return;
+  if (idx.length === 0) st[key] = v; else if (idx.length === 1) st[key][idx[0]] = v; else st[key][idx[0]][idx[1]] = v;
+  const id = key + idx.join(".");
+  const line = "set " + key + " " + idx.concat([v]).join(" ");
+  if (immediate) { thr.delete(id); send(line); return; }
+  const t = thr.get(id);
+  if (t) { t.line = line; return; }
+  send(line);
+  const rec = { line: null };
+  thr.set(id, rec);
+  setTimeout(() => { if (rec.line) send(rec.line); thr.delete(id); }, 40);
+}
+function getVal(key, idx) { let v = st[key]; for (const i of idx) v = v == null ? 0 : v[i]; return v ?? 0; }
+function touch(el) { busyEl = el; busyUntil = performance.now() + 800; }
+
+/* ---------------- control builders ---------------- */
+function row(parent, label, ctl, valEl) {
+  const r = document.createElement("div"); r.className = "row";
+  const l = document.createElement("label"); l.textContent = label;
+  r.append(l, ctl, valEl || document.createElement("span"));
+  parent.append(r); return r;
+}
+function rangeCtl(key, idx, min, max, step, fmt, extra) {   /* -> [range, value text] */
+  const el = document.createElement("input"); el.type = "range"; el.min = min; el.max = max; el.step = step;
+  const val = document.createElement("span"); val.className = "val";
+  el.addEventListener("pointerdown", () => touch(el));
+  el.addEventListener("input", () => { touch(el); const v = +el.value; val.textContent = fmt(v); setVal(key, idx, v, false); extra && extra(); });
+  el.addEventListener("change", () => { setVal(key, idx, +el.value, true); extra && extra(); });
+  ctls.push({ el, update: () => { const v = getVal(key, idx); el.value = v; val.textContent = fmt(v); } });
+  return [el, val];
+}
+function selectCtl(key, idx, options, extra) {
+  const el = document.createElement("select");
+  options.forEach((o, i) => { const op = document.createElement("option"); op.value = i; op.textContent = o; el.append(op); });
+  el.addEventListener("focus", () => touch(el));
+  el.addEventListener("change", () => { setVal(key, idx, +el.value, true); extra && extra(); });
+  ctls.push({ el, update: () => { el.value = getVal(key, idx); } });
+  return el;
+}
+function slider(parent, label, key, idx, min, max, step, fmt, extra) {
+  const [el, val] = rangeCtl(key, idx, min, max, step, fmt, extra);
+  row(parent, label, el, val);
+  return el;
+}
+function select(parent, label, key, idx, options, extra) {
+  const el = selectCtl(key, idx, options, extra);
+  row(parent, label, el);
+  return el;
+}
+function toggle(parent, label, key, idx, opt = {}) {
+  const wrap = document.createElement("label"); wrap.className = "sw" + (opt.red ? " red" : "");
+  const el = document.createElement("input"); el.type = "checkbox";
+  wrap.append(el, document.createElement("span"));
+  const val = document.createElement("span"); val.className = "val";
+  el.addEventListener("change", () => {
+    let v = el.checked ? 1 : 0;
+    if (opt.confirm && v && !confirm(opt.confirm)) { el.checked = false; return; }
+    setVal(key, idx, v, true); val.textContent = opt.names ? opt.names[v] : "";
+  });
+  row(parent, label, wrap, val);
+  ctls.push({ el, update: () => { const v = getVal(key, idx) ? 1 : 0; el.checked = !!v; val.textContent = opt.names ? opt.names[v] : ""; } });
+  return el;
+}
+function colorInput(key, idx, extra) {        /* free RGB colour picker (no row) */
+  const el = document.createElement("input"); el.type = "color";
+  el.addEventListener("focus", () => touch(el));
+  el.addEventListener("input", () => { touch(el); setVal(key, idx, parseInt(el.value.slice(1), 16), false); extra && extra(); });
+  el.addEventListener("change", () => { setVal(key, idx, parseInt(el.value.slice(1), 16), true); extra && extra(); });
+  ctls.push({ el, update: () => { el.value = toHex(getVal(key, idx)); } });
+  return el;
+}
+function glowRow(parent, label, colKey, lvlKey) {   /* colour + level in one row */
+  const w = document.createElement("div"); w.className = "cpair";
+  const [r, v] = rangeCtl(lvlKey, [], 0, 100, 1, x => x + " %");
+  w.append(colorInput(colKey, []), r);
+  row(parent, label, w, v);
+}
+function h3(parent, t) { const h = document.createElement("h3"); h.textContent = t; parent.append(h); }
+function colorSet(parent, title, s) {          /* meter gradient: bottom colour -> preview -> top colour, fade */
+  if (title) h3(parent, title);
+  const g = document.createElement("div"); g.className = "grad";
+  const paint = () => { if (!st) return; const c = st.vu_col[s], n = 24;
+    g.style.background = "linear-gradient(90deg," + Array.from({ length: n }, (_, j) => `rgb(${vuMix(c, j, n).join(",")})`).join(",") + ")"; };
+  const w = document.createElement("div"); w.className = "cpair";
+  const bot = colorInput("vu_col", [s, 1], paint), top = colorInput("vu_col", [s, 0], paint);
+  bot.title = "Bottom (quiet)"; top.title = "Top (loud)";
+  w.append(bot, g, top);
+  row(parent, "Bottom / top", w);
+  slider(parent, "Fade start", "vu_col", [s, 3], 0, 100, 1, v => v + " %", paint);
+  slider(parent, "Fade length", "vu_col", [s, 2], 0, 100, 1, v => v + " %", paint);
+  ctls.push({ el: g, update: paint });
+}
+
+/* ---------------- page ---------------- */
+const note = (parent, t) => { const n = document.createElement("div"); n.className = "note"; n.textContent = t; parent.append(n); return n; };
+function build() {
+  /* header: main volume, visible on every tab */
+  const hv = document.getElementById("hvol");
+  slider(hv, "Line", "vol_line", [], VOL_MUTE, 0, 1, fmtVol);
+  slider(hv, "Phones", "vol_hp", [], VOL_MUTE, 0, 1, fmtVol);
+
+  /* Meters: analyzer settings next to the analyzer (they also apply to the display RTA) */
+  const ra = document.getElementById("rtaSet");
+  select(ra, "Source", "rta_src", [], ["USB playback 1/2", "Inputs 1/2"]);
+  select(ra, "Bands", "rta_fine", [], ["28 (1/3 octave)", "56 (1/6 octave)"]);
+  toggle(ra, "Peak hold", "rta_peak", [], { names: ["Off", "On"] });
+  slider(ra, "Autogain", "rta_agc", [], 0, 5000, 50, v => v ? v + " ms" : "Off");
+  slider(ra, "Headroom", "rta_head", [], 0, 24, 1, v => v + " dB");
+  note(ra, "Also used by the RTA on the display.");
+
+  /* Inputs */
+  for (let i = 0; i < 2; i++) {
+    const inp = document.getElementById("cIn" + i);
+    const m = document.createElement("div"); m.className = "row";
+    m.innerHTML = `<label>Level</label><div class="bar"><i id="ii${i}"></i><b id="ip${i}"></b></div><span class="val" id="iv${i}">-</span>`;
+    inp.append(m);
+    select(inp, "Source", "in_src", [i], ["", "Mic", "Hi-Z"]);
+    slider(inp, "Gain", "in_gain", [i], -120, 63, 1, fmtGain);
+    toggle(inp, "Pad", "in_pad", [i], { names: ["Off", "On"] });
+    toggle(inp, "48 V phantom", "in_48v", [i], { red: true, names: ["Off", "ON"],
+      confirm: `Switch 48 V phantom power ON for input ${i + 1}?\n\nOnly for condenser / phantom-powered sources. ` +
+               `Ribbon microphones and unbalanced sources can be damaged.` });
+    inp.querySelectorAll("select option[value='0']").forEach(o => o.remove());
+  }
+
+  /* Outputs */
+  buildOutputs();
+
+  /* Display & LEDs */
+  const scr = document.getElementById("cScr");
+  select(scr, "Theme", "theme", [], THEMES);
+  toggle(scr, "Screensaver", "ss_on", [], { names: ["Off", "On"] });
+  slider(scr, "Delay", "ss_delay", [], 5, 300, 5, v => v + " s");
+  toggle(scr, "Upside down", "flip", [], { names: ["Off", "On"] });
+
+  const rs = document.getElementById("cRtaSet");
+  colorSet(rs, "", 2);
+  note(rs, "Used by the RTA on the display and on the Meters tab. Analyzer settings: Meters tab.");
+
+  slider(document.getElementById("ledBright"), "Brightness", "led_bright", [], 0, 100, 1, v => v + " %");
+
+  const iv = document.getElementById("cInVu");                   /* strips B/C: meter + background glow */
+  select(iv, "Speed", "led_speed", [], ["Slow", "Normal", "Fast"]);
+  colorSet(iv, "Meter colors", 0);
+  h3(iv, "Background glow");
+  glowRow(iv, "48 V on", "ph_color", "ph_level");
+  select(iv, "48 V pulse", "ph_pulse", [], ["Off", "Slow", "Normal", "Fast"]);
+  glowRow(iv, "Gain", "gain_color", "gain_level");
+  select(iv, "Overlap", "overlap", [], ["Mix", "Replace"]);
+
+  const vu = document.getElementById("cVu");                     /* strip A: L/R output meter */
+  slider(vu, "Range", "vis_range", [], 10, 40, 2, v => v + " dB");
+  slider(vu, "Fallback", "vis_fall", [], 0, 1000, 10, v => v ? v + " ms" : "Off");
+  slider(vu, "Autogain", "vis_agc", [], 0, 5000, 50, v => v ? v + " ms" : "Off");
+  slider(vu, "Headroom", "vis_head", [], 0, 12, 1, v => v + " dB");
+  select(vu, "Weight", "vis_weight", [], ["Full", "Mix", "Bass"]);
+  toggle(vu, "Peak hold", "vis_peak", [], { names: ["Off", "On"] });
+  colorSet(vu, "Meter colors", 1);
+
+  /* Device */
+  const net = document.getElementById("cNet");
+  select(net, "Sample rate", "net_rate", [], ["48 kHz", "96 kHz"]);
+  note(net, "Used while the network is the audio source. With USB, the computer sets the rate.");
+}
+
+/* sidebar: one category at a time, remembered per browser */
+function showTab(t) {
+  if (!document.querySelector(`.panel[data-tab="${t}"]`)) t = "levels";
+  document.querySelectorAll(".panel").forEach(p => p.classList.toggle("active", p.dataset.tab === t));
+  document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("active", b.dataset.tab === t));
+  try { localStorage.setItem("aif_tab", t); } catch (e) {}
+  if (lastM) scheduleDraw();                   /* RTA canvas gets its size when shown */
+  if (t === "eq") requestAnimationFrame(() => PEQ.draw());
+}
+
+/* ---------------- tooltips: one place for every explanation (hover; dotted underline = there is one) ---------------- */
+const COLOR_TIPS = {
+  "Bottom / top": "Colour at the bottom (quiet) and at the top (loud) of the meter. The bar between them is a preview.",
+  "Fade start": "Where the change from the bottom to the top colour starts, in % of the meter height.",
+  "Fade length": "How long the change takes, in % of the meter height. 0 = hard switch at Fade start.",
+};
+const TIPS = {                                  /* container id -> { row label -> tip } */
+  hvol: { "Line": "Main volume of Line 1-6 and the AES outputs." },
+  rtaSet: {
+    "Source": "What the analyzer, loudness and correlation measure: USB playback 1/2 or the two inputs.",
+    "Bands": "28 bands = 1/3 octave each, 56 bands = 1/6 octave.",
+    "Peak hold": "Short marks that hold the recent maximum of each band.",
+    "Autogain": "Lifts the 60 dB window so the loudest band sits Headroom below the top (gain only, held while silent). Off = fixed window.",
+    "Headroom": "With Autogain: how far the loudest band stays below the top of the analyzer.",
+  },
+  cLufs: { "Target": "Reference mark on the bars. Streaming services normalise to about -14 LUFS, broadcast (EBU R128) to -23 LUFS." },
+  cIn0: null, cIn1: null,                       /* filled below (same for both inputs) */
+  cScr: {
+    "Screensaver": "Shows the analyzer full screen after Delay without input on the Meters or Headphones page. The next turn or press brings the page back.",
+    "Delay": "Time without input before the screensaver starts.",
+    "Upside down": "For mounting the interface upside down: the display turns by 180° and the LED rings by half a turn.",
+  },
+  cRtaSet: COLOR_TIPS,
+  ledBright: { "Brightness": "Brightness of all LED strips." },
+  cInVu: Object.assign({
+    "Speed": "How fast the input meter falls back: Slow 60, Normal 150, Fast 300 dB/s.",
+    "48 V on": "While an input's phantom power is on, its strip glows dimly in this colour. Slider = glow level.",
+    "48 V pulse": "Let the 48 V glow pulse instead of staying constant.",
+    "Gain": "A dim bar in this colour shows the input's gain setting along its strip. Slider = bar level.",
+    "Overlap": "Where the 48 V glow and the gain bar overlap: Mix adds both colours, Replace shows the gain colour only.",
+  }, COLOR_TIPS),
+  cVu: Object.assign({
+    "Range": "Level range shown on the strip, from the bottom to the top LED.",
+    "Fallback": "Release time: how slowly the bar falls back. Off = falls instantly.",
+    "Autogain": "The meter window follows the music level (this is the rise time; it falls 3x slower). Off = fixed window.",
+    "Headroom": "With Autogain: how far the top of the window sits above the music level.",
+    "Weight": "What the meter reacts to: Full = whole spectrum, Bass = below about 240 Hz, Mix = full spectrum plus extra bass.",
+    "Peak hold": "One LED holds the recent peak.",
+  }, COLOR_TIPS),
+  cNet: { "Sample rate": "Sample rate of the AES67 network stream." },
+  cPeq: {
+    "Preamp": "Lowers the level before the EQ to make room for boosts. Not set automatically: the info line warns when the curve may clip.",
+    "Type": "Peak = bell around the frequency; Low / High shelf = raises or lowers everything below / above it.",
+    "Freq": "Centre frequency (peak) or corner frequency (shelf).",
+    "Gain dB": "Boost (+) or cut (-) of this band.",
+    "Q": "Bandwidth: higher Q = narrower band.",
+  },
+};
+TIPS.cIn0 = TIPS.cIn1 = {
+  "Level": "Input level after the gain (dBFS); the number is the peak. CLIP = the peak was above -1 dBFS in the last 2 s.",
+  "Source": "Mic = XLR input through the 40 dB mic preamp. Hi-Z = TRS instrument input (high-impedance buffer).",
+  "Gain": "Gain after the preamp, in 0.5 dB steps.",
+  "Pad": "Attenuator in front of the preamp, for loud sources that clip even at low gain.",
+  "48 V phantom": "Phantom power on the XLR input, for condenser microphones and active DI boxes. Ribbon microphones and unbalanced sources can be damaged.",
+};
+const TIP_IDS = {                               /* element id -> tip (inputs: set on their <label>) */
+  peqSet: "Main = EQ for the line / AES outputs ticked below. Headphones = a separate EQ for the headphone output.",
+  peqOn: "Switch this EQ set on or off (off = bypass).",
+  peqOuts: "Outputs the main EQ is applied to. The number of EQ channels is limited, more at 48 kHz than at 96 kHz.",
+  peqAutoBtn: "Calculate EQ bands from a frequency-response measurement (e.g. a REW export).",
+  peqTxtBtn: "Paste a filter list from AutoEQ, Equalizer APO or REW.",
+  peqExp: "Save the current set to a file.",
+  peqImp: "Load a set from a file saved with Export, or from a filter text file.",
+  aeLo: "Only this frequency range is corrected.", aeHi: "Only this frequency range is corrected.",
+  aeSmooth: "Smooths the measurement before fitting. Coarser = fewer, broader corrections.",
+  aeTmode: "Follow trend: corrects only deviations from a smoothed version of the measurement, so the overall tonal balance stays. Flat: corrects towards a straight line.",
+  aeTrendW: "Follow trend only: smoothing width of the trend in octaves. Wider = more gets corrected.",
+  aeTilt: "Flat only: slope of the target in dB per octave, e.g. -0.5 for a slightly darker sound.",
+  aeBoost: "Largest boost any filter may use.", aeCut: "Largest cut any filter may use.",
+  aeNb: "Maximum number of filters to use (the set has 12 bands).",
+  aeQmin: "Lowest Q allowed (widest filter).", aeQmax: "Highest Q allowed (narrowest filter).",
+  aeStop: "Stop adding filters when the largest remaining deviation is smaller than this.",
+  luReset: "Restart the integrated loudness, maximum and timer.",
+  btnBackup: "Download all settings as a file.", btnRestore: "Load settings from a backup file. 48 V is only switched on after a confirmation.",
+};
+function applyTips() {
+  for (const [id, map] of Object.entries(TIPS)) {
+    const root = document.getElementById(id);
+    if (root && map) root.querySelectorAll(".row > label").forEach(l => {
+      const t = map[l.textContent.trim()];
+      if (t) { l.title = t; l.classList.add("hint"); }
+    });
+  }
+  for (const [id, t] of Object.entries(TIP_IDS)) {
+    let el = document.getElementById(id);
+    if (!el) continue;
+    if (el.parentElement && el.parentElement.tagName === "LABEL" && el.parentElement.closest(".ae-params")) el = el.parentElement;
+    el.title = t;
+    if (el.tagName === "LABEL") el.classList.add("hint");
+  }
+}
+
+/* ---------------- outputs table: one row per output (route, trim, monitor mix, filters, polarity, EQ, link) ---------------- */
+const PAIRS = ["USB 1/2", "USB 3/4", "USB 5/6", "USB 7/8"];
+const ROUTE_OPTS = ["Off"].concat([1, 2, 3, 4, 5, 6, 7, 8].map(c => "USB " + c), ["USB 1+2 mono", "USB 3+4 mono", "USB 5+6 mono", "USB 7+8 mono"]);
+const LINK_SVG = '<svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>';
+const eqBadges = [];
+
+/* One row per physical output, like the display (Settings -> Outputs): XLR 1-4, Line 5/6, Phones L/R.
+ * XLR n carries Line n or AES n (relay): both rows exist, only the one on the connector is shown.
+ * k = output index (filter set / monitor output / polarity bit): Line 1-6, Phones L/R, AES 1-4. */
+function buildOutputs() {
+  const c = document.getElementById("cOut");
+  const w = document.createElement("div"); w.className = "twrap"; c.append(w);
+  const t = document.createElement("table"); t.className = "outs"; w.append(t);
+  const TIP_FLT = "Linkwitz-Riley filter. Click to edit.";
+  const hdr = document.createElement("tr");
+  for (const [txt, tip] of [["Output"],
+      ["Mode", "XLR 1-4: analog line output or AES3 digital (a relay switches the connector)."],
+      ["Source", "Line: USB playback channel; mono = (L + R) / 2, -6 dB so it cannot clip (e.g. a subwoofer with a low-pass; Trim brings the level back up). AES: USB playback pair."],
+      ["Trim", "Per-output level, applied with the volume in the DAC attenuator / AES gain (no extra DSP). Volume + trim + EQ make-up is capped at 0 dB, so a + trim only works below full volume."],
+      ["Monitor mix", "Direct monitoring: crossfades the output's own signal (USB / network playback) with the chosen input. 0 % = off, 100 % = input only."],
+      ["Mix input"], ["High-pass", TIP_FLT], ["Low-pass", TIP_FLT], ["Invert", "Polarity invert"],
+      ["EQ", "Parametric EQ on this output (choose the outputs on the EQ tab)."],
+      ["Link", "Linked pairs (Line 1/2, 3/4, 5/6, Phones) share the filters and the Mix amount; the right side copies the left when you link. Mix input stays per side."]]) {
+    const th = document.createElement("th"); th.textContent = txt; if (tip) th.title = tip; hdr.append(th);
+  }
+  t.append(hdr);
+  const td = (...kids) => { const d = document.createElement("td"); d.append(...kids); return d; };
+  const group = txt => { const tr = document.createElement("tr"); tr.className = "grp"; const d = td(txt); d.colSpan = 11; tr.append(d); t.append(tr); };
+
+  const modeSel = x => {                       /* Line <-> AES; AES starts on the pair of the Line source */
+    const el = document.createElement("select");
+    ["Line", "AES"].forEach((o, i) => { const op = document.createElement("option"); op.value = i; op.textContent = o; el.append(op); });
+    el.addEventListener("focus", () => touch(el));
+    el.addEventListener("change", () => {
+      const r = st.route[x];
+      setVal("xlr", [x], +el.value ? (r >= 9 ? r - 8 : r >= 1 ? (r + 1) >> 1 : 1) : 0, true);   /* as the device */
+      render();
+    });
+    ctls.push({ el, update: () => { el.value = st.xlr[x] ? 1 : 0; } });
+    return el;
+  };
+  const pairSel = x => {                       /* AES source: USB pair 1/2 .. 7/8 (xlr 1..4) */
+    const el = document.createElement("select");
+    PAIRS.forEach((o, i) => { const op = document.createElement("option"); op.value = i + 1; op.textContent = o; el.append(op); });
+    el.addEventListener("focus", () => touch(el));
+    el.addEventListener("change", () => { setVal("xlr", [x], +el.value, true); render(); });
+    ctls.push({ el, update: () => { if (st.xlr[x]) el.value = st.xlr[x]; } });
+    return el;
+  };
+
+  const row = (k, name) => {
+    const tr = document.createElement("tr");
+    const x = k < 4 ? k : k >= 8 ? k - 8 : -1;
+    const nm = td(name); nm.className = "nm"; tr.append(nm);
+    tr.append(x >= 0 ? td(modeSel(x)) : td("-"));
+    tr.append(td(k >= 8 ? pairSel(x) : selectCtl("route", [k], ROUTE_OPTS)));
+    const ti = k < 6 ? k : k >= 8 ? k - 2 : -1;                                  /* trim: Line 1-6, AES 1-4 */
+    if (ti >= 0) { const [r, v] = rangeCtl("out_trim", [ti], -80, 20, 1, fmtGain); v.className = "mv"; const d = td(r, v); d.className = "mini"; tr.append(d); }
+    else { const d = td("-"); d.title = "Headphones: use the Phones volume"; tr.append(d); }
+    const [mr, mv] = rangeCtl("mon_amt", [k], 0, 100, 1, v => v === 0 ? "Off" : v + " %", () => {
+      if (k < 8 && (st.mon_link >> (k >> 1) & 1)) { st.mon_amt[k ^ 1] = st.mon_amt[k]; render(); }   /* the device does the same */
+    });
+    mv.className = "mv"; const md = td(mr, mv); md.className = "mini"; tr.append(md);
+    tr.append(td(selectCtl("mon_src", [k], ["In 1 + In 2", "In 1", "In 2"])));
+    tr.append(td(fltBtn(k, 0)), td(fltBtn(k, 2)));
+    const cb = document.createElement("input"); cb.type = "checkbox"; cb.title = "Invert polarity";
+    cb.addEventListener("change", () => setVal("pol", [], cb.checked ? ((st.pol || 0) | 1 << k) : ((st.pol || 0) & ~(1 << k)), true));
+    ctls.push({ el: cb, update: () => cb.checked = !!((st.pol || 0) >> k & 1) });
+    tr.append(td(cb));
+    const b = document.createElement("span"); b.className = "badge"; b.onclick = () => showTab("eq"); eqBadges.push([k, b]); tr.append(td(b));
+    tr.append(k < 8 ? td(linkBtn(k >> 1)) : td());
+    if (x >= 0) ctls.push({ el: tr, update: () => { tr.hidden = k < 8 ? !!st.xlr[x] : !st.xlr[x]; } });   /* on the connector? */
+    t.append(tr);
+  };
+
+  group("XLR connectors");
+  for (let x = 0; x < 4; x++) { row(x, "XLR " + (x + 1)); row(x + 8, "XLR " + (x + 1)); }
+  group("Line 5 / 6 (pin headers)");
+  row(4, "Line 5"); row(5, "Line 6");
+  group("Headphones");
+  row(6, "Phones L"); row(7, "Phones R");
+}
+
+function linkBtn(p) {                          /* one link per pair = filter link + monitor-mix link */
+  const b = document.createElement("button"); b.className = "lkbtn"; b.innerHTML = LINK_SVG;
+  b.onclick = () => {
+    const bit = 1 << p, on = !((st.flt_link & bit) && (st.mon_link & bit));     /* partly linked -> link both */
+    if (on) { st.flt[2 * p + 1] = st.flt[2 * p].slice(); st.mon_amt[2 * p + 1] = st.mon_amt[2 * p]; }   /* as the device */
+    setVal("flt_link", [], on ? st.flt_link | bit : st.flt_link & ~bit, true);
+    setVal("mon_link", [], on ? st.mon_link | bit : st.mon_link & ~bit, true);
+    render();
+  };
+  ctls.push({ el: b, update: () => {
+    const f = st.flt_link >> p & 1, m = st.mon_link >> p & 1;
+    b.classList.toggle("on", !!(f && m)); b.classList.toggle("part", f !== m);
+    b.title = f && m ? "Linked: filters and Mix amount follow each other. Click to unlink."
+            : f || m ? `Partly linked (${f ? "filters" : "Mix"} only). Click to link both.`
+            : "Not linked. Click to link (the right side copies the left).";
+  } });
+  return b;
+}
+
+function fltBtn(k, j) {                        /* HP (j 0) / LP (j 2) summary; click = popover */
+  const b = document.createElement("button"); b.className = "fbtn";
+  b.onclick = e => { e.stopPropagation(); POP.open(k, j, b); };
+  ctls.push({ el: b, update: () => {
+    const f = st.flt[k], s = f[j + 1];
+    b.textContent = s ? `${freqText(f[j])} · ${SLOPES[s]}` : "Off"; b.classList.toggle("off", !s);
+  } });
+  return b;
+}
+
+const POP = (() => {
+  const p = document.getElementById("pop");
+  p.innerHTML = `<div class="ph"></div>
+    <div class="row"><label>Slope</label><select>${SLOPES.map((s, i) => `<option value="${i}">${i ? s + "/oct" : s}</option>`).join("")}</select><span></span></div>
+    <div class="row"><label>Frequency</label><input type="range" min="0" max="120" step="1"><span class="val"></span></div>
+    <div class="note"></div>`;
+  const ph = p.querySelector(".ph"), sl = p.querySelector("select"), r = p.querySelector("input"), v = p.querySelector(".val"), nt = p.querySelector(".note");
+  let k = -1, j = 0;
+  const linked = () => k < 8 && (st.flt_link >> (k >> 1) & 1);
+  function put(jj, val, now) {
+    setVal("flt", [k, jj], val, now);
+    if (linked()) st.flt[k ^ 1][jj] = val;      /* the device does the same */
+    render();
+  }
+  function fill() { const f = st.flt[k]; sl.value = f[j + 1]; r.value = f[j]; v.textContent = freqText(f[j]); r.disabled = !f[j + 1]; }
+  sl.addEventListener("change", () => { put(j + 1, +sl.value, true); fill(); });
+  r.addEventListener("input", () => { v.textContent = freqText(+r.value); put(j, +r.value, false); });
+  r.addEventListener("change", () => put(j, +r.value, true));
+  function close() { p.hidden = true; k = -1; }
+  function open(kk, jj, btn) {
+    if (!st) return;
+    if (k === kk && j === jj && !p.hidden) { close(); return; }
+    k = kk; j = jj;
+    ph.textContent = `${MON_OUTS[k]}: ${j ? "low-pass" : "high-pass"}`;
+    nt.textContent = linked() ? `Linked: ${MON_OUTS[k ^ 1]} follows.` : "Linkwitz-Riley. Choose a slope to switch the filter on.";
+    fill();
+    p.hidden = false;
+    const rc = btn.getBoundingClientRect();
+    p.style.left = Math.max(8, Math.min(rc.left + scrollX, scrollX + innerWidth - p.offsetWidth - 8)) + "px";
+    p.style.top = (rc.bottom + scrollY + 4) + "px";
+  }
+  document.addEventListener("pointerdown", e => { if (!p.hidden && !p.contains(e.target) && !e.target.closest(".fbtn")) close(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
+  return { open, close };
+})();
+
+function updEqBadges() {
+  const e = typeof PEQ !== "undefined" ? PEQ.state : null;
+  for (const [k, b] of eqBadges) {
+    let on = false, warn = false, txt = "Main";
+    if (e) {
+      if (k === 6 || k === 7) { txt = "Phones"; on = !!e.sets[1].on; warn = on && !e.hpok; }
+      else { on = !!(e.sets[0].on && (e.sets[0].mask >> k & 1)); warn = on && !(e.eff >> k & 1); }
+    }
+    b.textContent = on ? txt : "off";
+    b.className = "badge" + (warn ? " warn" : on ? " on" : "");
+    b.title = warn ? "Over the EQ channel limit: not processed" : "Open the EQ tab";
+  }
+}
+
+function render() {
+  if (!st) return;
+  const now = performance.now();
+  for (const c of ctls) {
+    if (c.el === busyEl && now < busyUntil) continue;          /* the user is moving it */
+    if (document.activeElement === c.el && c.el.tagName === "SELECT") continue;
+    try { c.update(); } catch (e) {}
+  }
+  const rate = st.rate ? st.rate / 1000 + " kHz" : "-";
+  document.getElementById("rateTag").textContent = st.rate ? `· ${rate} · ${netMode ? "Network" : "USB"}` : "";
+  document.getElementById("devRate").textContent = rate;
+  document.getElementById("devSrc").textContent = netMode ? "Network (AES67)" : "USB";
+  updEqBadges();
+  PEQ.draw();                                   /* the EQ curve shows the output's HP/LP too */
+}
+
+/* ---------------- meters ---------------- */
+const pct = (db, lo) => Math.max(0, Math.min(100, (db - lo) / -lo * 100));
+const clipUntil = [0, 0];
+function drawMeters(m) {
+  for (let i = 0; i < 2; i++) {
+    const db = m.in[i] / 10, pk = m.inpk[i] / 10, o = m.out[i] / 10;
+    document.getElementById("mi" + i).style.width = pct(db, -72) + "%";
+    document.getElementById("mp" + i).style.left = pct(pk, -72) + "%";
+    document.getElementById("mv" + i).textContent = pk > -100 ? pk.toFixed(1) : "-inf";
+    document.getElementById("mo" + i).style.width = pct(o, -60) + "%";
+    document.getElementById("mw" + i).textContent = o > -100 ? o.toFixed(1) : "-inf";
+    /* Inputs tab: same meter next to the gain, "CLIP" held for 2 s near full scale */
+    const now = performance.now();
+    if (pk > -1) clipUntil[i] = now + 2000;
+    const clip = now < clipUntil[i], iv = document.getElementById("iv" + i);
+    document.getElementById("ii" + i).style.width = pct(db, -72) + "%";
+    document.getElementById("ip" + i).style.left = pct(pk, -72) + "%";
+    iv.textContent = clip ? "CLIP" : pk > -100 ? pk.toFixed(1) : "-inf";
+    iv.classList.toggle("clip", clip);
+  }
+  const cv = document.getElementById("rta"), dpr = window.devicePixelRatio || 1;
+  const cw = Math.round(cv.clientWidth * dpr), ch = Math.round(cv.clientHeight * dpr);
+  if (cw && (cv.width !== cw || cv.height !== ch)) { cv.width = cw; cv.height = ch; }   /* sharp at any size */
+  const g = cv.getContext("2d"), W = cv.width, H = cv.height;
+  g.clearRect(0, 0, W, H);
+  const nb = m.rta.length || 28, pw = W / nb, seg = nb > 28 ? 40 : 20, sh = H / seg;   /* as on the device */
+  const col = st ? st.vu_col[2] : [0xFF0000, 0x00FF00, 40, 50];
+  for (let b = 0; b < nb; b++) {
+    const lit = Math.round(m.rta[b] * seg / 255), pk = m.rtap[b] ? Math.floor(m.rtap[b] * seg / 255) : -1;
+    for (let i = 0; i < seg; i++) {
+      const c = vuMix(col, i, seg), on = i < lit;
+      g.fillStyle = on ? `rgb(${c})` : `rgba(${c},0.13)`;
+      g.fillRect(b * pw + 1, H - (i + 1) * sh + 1, pw - 2, sh - 2);
+    }
+    if (st && st.rta_peak && pk >= lit && pk < seg) { const c = vuMix(col, pk, seg); g.fillStyle = `rgb(${c})`;
+      g.fillRect(b * pw + 1, H - (pk + 1) * sh + sh * 0.3, pw - 2, sh * 0.4); }
+  }
+  document.getElementById("rtaNote").textContent = "RTA (" + (st && st.rta_src ? "inputs" : "USB 1/2") + `), ${nb} bands, -60..0 dB, 8192-point FFT`;
+}
+
+/* ---------------- loudness + correlation (blocks from the V5F, loud.c) ----------------
+ * Each 100 ms block: K-weighted mean square of L and R (0.01 dB) and the L/R correlation (x1000).
+ * Momentary = 400 ms, short-term = 3 s, integrated = BS.1770-4 gating (400 ms blocks every 100 ms,
+ * absolute gate -70 LUFS, relative gate -10 LU). Blocks are counted once, by sequence number. */
+const LOUD = (() => {
+  const $ = id => document.getElementById(id);
+  let last = -1, src = null, E = [], Mj = [], Ej = [], maxM = -Infinity, corr = null, startT = performance.now();
+  const lu = e => -0.691 + 10 * Math.log10(e + 1e-30);
+  const fmt = l => isFinite(l) && l > -70 ? l.toFixed(1) : "-inf";
+  const pctL = l => Math.max(0, Math.min(100, (l + 50) / 50 * 100));        /* bar scale -50..0 LUFS */
+  function reset() { E = []; Mj = []; Ej = []; maxM = -Infinity; corr = null; startT = performance.now(); }
+  function integrated() {
+    let s = 0, n = 0;
+    for (let i = 0; i < Mj.length; i++) if (Mj[i] > -70) { s += Ej[i]; n++; }
+    if (!n) return -Infinity;
+    const gr = lu(s / n) - 10;
+    s = 0; n = 0;
+    for (let i = 0; i < Mj.length; i++) if (Mj[i] > -70 && Mj[i] > gr) { s += Ej[i]; n++; }
+    return n ? lu(s / n) : -Infinity;
+  }
+  function feed(m) {
+    if (!("ls" in m) || !Array.isArray(m.lb)) return;
+    const s = st ? st.rta_src : null, first = m.ls - m.lb.length;
+    if (src !== s) { src = s; reset(); last = m.ls; render(); return; }  /* new source: start clean */
+    if (m.ls < last || last < 0) { reset(); last = first; }              /* first data / device restart */
+    let added = 0;
+    m.lb.forEach((b, k) => {
+      if (first + k < last) return;
+      const e = Math.pow(10, b[0] / 1000) + Math.pow(10, b[1] / 1000);   /* 0.01 dB -> mean square */
+      E.push(e); if (E.length > 30) E.shift();
+      if (E.length >= 4) {
+        const e4 = (E[E.length - 1] + E[E.length - 2] + E[E.length - 3] + E[E.length - 4]) / 4, l = lu(e4);
+        Mj.push(l); Ej.push(e4); if (l > maxM) maxM = l;
+      }
+      const silent = b[0] <= -11999 && b[1] <= -11999;
+      corr = silent ? null : corr === null ? b[2] / 1000 : corr + (b[2] / 1000 - corr) * 0.35;   /* ~0.3 s */
+      added++;
+    });
+    last = m.ls;
+    if (added) render();
+  }
+  function render() {
+    const mean = k => { const a = E.slice(-k); return a.reduce((x, y) => x + y, 0) / a.length; };
+    const M = E.length >= 4 ? lu(mean(4)) : -Infinity, S = E.length ? lu(mean(30)) : -Infinity, I = integrated();
+    const tg = +$("luTgt").value;
+    $("luM").style.width = pctL(M) + "%"; $("luMv").textContent = fmt(M);
+    $("luS").style.width = pctL(S) + "%"; $("luSv").textContent = fmt(S);
+    $("luTgtM").style.left = $("luTgtS").style.left = pctL(tg) + "%";
+    const ok = isFinite(I) && I > -70;
+    $("luI").textContent = ok ? I.toFixed(1) + " LUFS" : "-";
+    $("luI").style.color = !ok ? "" : Math.abs(I - tg) <= 1 ? "var(--ok)" : I > tg ? "var(--warn)" : "";
+    $("luMax").textContent = fmt(maxM);
+    const t = Math.floor((performance.now() - startT) / 1000);
+    $("luDur").textContent = Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0");
+    const bar = $("corrBar"), mk = $("corrMark");
+    if (corr === null) { bar.style.width = "0"; mk.style.display = "none"; $("corrV").textContent = "-"; return; }
+    const x = (corr + 1) / 2 * 100;
+    mk.style.display = ""; mk.style.left = x + "%";
+    bar.style.left = Math.min(50, x) + "%"; bar.style.width = Math.abs(x - 50) + "%";
+    bar.style.background = corr < 0 ? "var(--bad)" : corr < 0.3 ? "var(--warn)" : "var(--ok)";
+    $("corrV").textContent = (corr >= 0 ? "+" : "") + corr.toFixed(2);
+  }
+  $("luReset").onclick = () => { reset(); render(); };
+  $("luTgt").onchange = render;
+  return { feed };
+})();
+
+/* ---------------- parametric EQ (V3F peq.c, audio on the RP: RP2350/eq.c) ----------------
+ * Band as on the device: [type 0 off / 1 peak / 2 low shelf / 3 high shelf, freq Hz, gain 0.01 dB, Q x1000].
+ * The plot uses RBJ cookbook biquads: same magnitude as the RP's state-variable filters (checked numerically). */
+const PEQ = (() => {
+  const NB = 12, FMIN = 20, FMAX = 20000, GMAX = 18, QMIN = 0.1, QMAX = 10;
+  const TYPES = ["Off", "Peak", "Low shelf", "High shelf"];
+  const COLS = ["#3fb6ff", "#ff7a59", "#3ddc84", "#ffb020", "#c77dff", "#ff4d8d", "#2ec4b6", "#e9e36b", "#8ac926",
+                "#ff9f1c", "#6a8dff", "#f28482"];
+  const OUTS_M = [[0, "Line 1"], [1, "Line 2"], [2, "Line 3"], [3, "Line 4"], [4, "Line 5"], [5, "Line 6"],
+                  [8, "AES 1"], [9, "AES 2"], [10, "AES 3"], [11, "AES 4"]];
+  const $ = id => document.getElementById(id);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  let eq = null, cur = 0, sel = -1, drag = -1, hover = -1, busyUntil = 0, refetch = false, dots = [];
+  const fs = () => (eq && eq.rate) || 48000;
+  const set = () => eq.sets[cur];
+  const bf = b => b[1], bg = b => b[2] / 100, bq = b => b[3] / 1000;
+
+  function coef(t, f, g, q, sr) {
+    const A = Math.pow(10, g / 40), w0 = 2 * Math.PI * Math.min(f, 0.45 * sr) / sr, c = Math.cos(w0), al = Math.sin(w0) / (2 * q);
+    let b0, b1, b2, a0, a1, a2;
+    if (t === 1) { b0 = 1 + al * A; b1 = -2 * c; b2 = 1 - al * A; a0 = 1 + al / A; a1 = -2 * c; a2 = 1 - al / A; }
+    else {
+      const s = t === 2 ? 1 : -1, sA = 2 * Math.sqrt(A) * al;
+      b0 = A * ((A + 1) - s * (A - 1) * c + sA); b1 = 2 * s * A * ((A - 1) - s * (A + 1) * c);
+      b2 = A * ((A + 1) - s * (A - 1) * c - sA); a0 = (A + 1) + s * (A - 1) * c + sA;
+      a1 = -2 * s * ((A - 1) + s * (A + 1) * c); a2 = (A + 1) + s * (A - 1) * c - sA;
+    }
+    return [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0];
+  }
+  function magDb(c, w) {
+    const c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
+    const nr = c[0] + c[1] * c1 + c[2] * c2, ni = -(c[1] * s1 + c[2] * s2);
+    const dr = 1 + c[3] * c1 + c[4] * c2, di = -(c[3] * s1 + c[4] * s2);
+    return 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di) + 1e-30);
+  }
+  const bandCoef = b => coef(b[0], bf(b), bg(b), bq(b), fs());
+
+  /* existing Linkwitz-Riley HP/LP of filter set k (EQ tab table below), bilinear = exact here */
+  function fltDb(k, f) {
+    if (!st || !st.flt || !st.flt[k]) return 0;
+    const p = st.flt[k], sr = fs(), W = x => Math.tan(Math.PI * Math.min(x, 0.45 * sr) / sr);
+    const one = (idx, slope, hp) => {
+      if (!slope) return 0;
+      const O = W(f) / W(20 * Math.pow(2, idx / 12)), O2 = slope === 3 ? O * O * O * O : O * O;
+      const m2 = hp ? O2 / (1 + O2) : 1 / (1 + O2);
+      return (slope === 1 ? 1 : 2) * 10 * Math.log10(m2 + 1e-30);
+    };
+    return one(p[0], p[1], 1) + one(p[2], p[3], 0);
+  }
+  function fltSet() {                            /* output whose HP/LP is shown with the curve */
+    if (cur === 1) return { k: 6, name: "Phones L" };
+    const m = eq.sets[0].mask;
+    for (const [bit, name] of OUTS_M) if (m >> bit & 1) return { k: bit < 8 ? bit : bit, name };
+    return null;
+  }
+
+  /* channels: phones 2, Line 1, AES output 2 (same rule as the RP) */
+  const bits = m => { let n = 0; for (; m; m &= m - 1) n++; return n; };
+  const chUsed = (on0, mask, on1) => (on1 ? 2 : 0) + (on0 ? bits(mask & 0x3F) + 2 * bits(mask & 0xF00) : 0);
+
+  /* ---- sending (throttled per band / set, last value always goes out) ---- */
+  const tmr = new Map();
+  function throttled(key, line) {
+    const t = tmr.get(key);
+    if (t) { t.line = line; return; }
+    send(line);
+    const r = { line: null };
+    tmr.set(key, r);
+    setTimeout(() => { if (r.line) send(r.line); tmr.delete(key); }, 60);
+  }
+  function sendBand(i, now) {
+    const b = set().b[i], key = "b" + cur + "." + i, l = `eqb ${cur} ${i} ${b[0]} ${b[1]} ${b[2]} ${b[3]}`;
+    busyUntil = performance.now() + 1500;
+    if (now) { const t = tmr.get(key); if (t) t.line = null; send(l); } else throttled(key, l);
+  }
+  function sendCfg(s = cur) {
+    const S = eq.sets[s];
+    busyUntil = performance.now() + 1500;
+    throttled("c" + s, `eqc ${s} ${S.on ? 1 : 0} ${S.mask} ${S.pre}`);
+  }
+  function maxBoost(s = cur) {                    /* largest boost of the curve (dB) - shown, not applied */
+    const S = eq.sets[s], cs = S.b.filter(b => b[0]).map(bandCoef);
+    let mx = 0;
+    for (let k = 0; k < 240; k++) {
+      const w = 2 * Math.PI * FMIN * Math.pow(FMAX / FMIN, k / 239) / fs();
+      let d = 0; for (const c of cs) d += magDb(c, w);
+      if (d > mx) mx = d;
+    }
+    return mx;
+  }
+  function edited() { if (eq.act && eq.act[cur] >= 0) { eq.act[cur] = -1; renderPresets(); } }   /* curve != preset */
+  function changedBand(i, now) { sendBand(i, now); edited(); draw(); updInsp(); renderInfo(); }
+
+  /* ---- receiving ---- */
+  function onJson(o) {
+    if (performance.now() < busyUntil || drag >= 0) {           /* local edit in flight: fetch again later */
+      if (!refetch) { refetch = true; setTimeout(() => { refetch = false; send("eq"); }, 1600); }
+      return;
+    }
+    eq = o;
+    if (sel >= 0 && !set().b[sel][0]) sel = -1;
+    renderAll();
+  }
+
+  /* ---- plot ---- */
+  const cv = $("peqCv"), PADL = 40, PADR = 12, PADT = 10, PADB = 24, DBMIN = -GMAX - 3, DBMAX = GMAX + 3;
+  let W = 0, H = 0;
+  const X = f => PADL + Math.log(f / FMIN) / Math.log(FMAX / FMIN) * (W - PADL - PADR);
+  const Fx = x => clamp(FMIN * Math.pow(FMAX / FMIN, (x - PADL) / (W - PADL - PADR)), FMIN, FMAX);
+  const Y = d => PADT + (1 - (clamp(d, DBMIN, DBMAX) - DBMIN) / (DBMAX - DBMIN)) * (H - PADT - PADB);
+  const Dy = y => DBMIN + (1 - (y - PADT) / (H - PADT - PADB)) * (DBMAX - DBMIN);
+  const NP = 320, FR = Array.from({ length: NP }, (_, k) => FMIN * Math.pow(FMAX / FMIN, k / (NP - 1)));
+  function draw() {
+    if (!eq) return;
+    W = cv.clientWidth; H = cv.clientHeight;
+    if (!W || !H) return;                          /* tab hidden */
+    const dpr = window.devicePixelRatio || 1;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    const g = cv.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    g.font = "11px Segoe UI, system-ui, sans-serif"; g.lineWidth = 1;
+    [20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 2000, 3000, 4000, 5000, 6000,
+     7000, 8000, 9000, 10000, 20000].forEach(f => {
+      g.strokeStyle = (f === 100 || f === 1000 || f === 10000) ? "#2a303c" : "#191d25";
+      g.beginPath(); g.moveTo(X(f), PADT); g.lineTo(X(f), H - PADB); g.stroke();
+    });
+    for (let d = -18; d <= 18; d += 6) {
+      g.strokeStyle = d === 0 ? "#3a4252" : "#20252f";
+      g.beginPath(); g.moveTo(PADL, Y(d)); g.lineTo(W - PADR, Y(d)); g.stroke();
+      g.fillStyle = "#6b7383"; g.textAlign = "right"; g.fillText((d > 0 ? "+" : "") + d, PADL - 6, Y(d) + 4);
+    }
+    g.textAlign = "center";
+    [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].forEach(f => g.fillText(f >= 1000 ? f / 1000 + "k" : f, X(f), H - 7));
+
+    const S = set(), sr = fs(), act = [];
+    S.b.forEach((b, i) => { if (b[0]) act.push({ b, i, c: bandCoef(b) }); });
+    const a = drag >= 0 ? drag : hover >= 0 ? hover : sel;
+    if (a >= 0 && S.b[a][0] === 1) {               /* bandwidth of the active peak */
+      const b = S.b[a], half = Math.asinh(1 / (2 * bq(b))) / Math.LN2;
+      const xa = X(clamp(bf(b) / Math.pow(2, half), FMIN, FMAX)), xb = X(clamp(bf(b) * Math.pow(2, half), FMIN, FMAX));
+      g.fillStyle = COLS[a] + "14"; g.fillRect(xa, PADT, xb - xa, H - PADT - PADB);
+    }
+    for (const { i, c } of act) {
+      const on = i === a;
+      g.strokeStyle = COLS[i] + (on ? "b0" : "48"); g.lineWidth = on ? 1.5 : 1; g.beginPath();
+      FR.forEach((f, j) => { const y = Y(magDb(c, 2 * Math.PI * f / sr)); j ? g.lineTo(X(f), y) : g.moveTo(X(f), y); });
+      g.stroke();
+    }
+    const tot = FR.map(f => { const w = 2 * Math.PI * f / sr; let d = 0; for (const { c } of act) d += magDb(c, w); return d; });
+    const fl = fltSet();
+    if (fl && st && st.flt && st.flt[fl.k] && (st.flt[fl.k][1] || st.flt[fl.k][3])) {
+      g.strokeStyle = "#8b93a3"; g.setLineDash([4, 4]); g.lineWidth = 1.2; g.beginPath();
+      FR.forEach((f, j) => { const y = Y(tot[j] + fltDb(fl.k, f)); j ? g.lineTo(X(f), y) : g.moveTo(X(f), y); });
+      g.stroke(); g.setLineDash([]);
+      g.fillStyle = "#8b93a3"; g.textAlign = "left"; g.fillText("- - with " + fl.name + " HP/LP", PADL + 6, PADT + 12);
+    }
+    const col = S.on ? "#3fb6ff" : "#5b6372";
+    g.beginPath(); g.moveTo(X(FR[0]), Y(0));
+    FR.forEach((f, j) => g.lineTo(X(f), Y(tot[j]))); g.lineTo(X(FR[NP - 1]), Y(0)); g.closePath();
+    g.fillStyle = S.on ? "rgba(63,182,255,0.08)" : "rgba(120,130,145,0.06)"; g.fill();
+    g.strokeStyle = col; g.lineWidth = 2; g.beginPath();
+    FR.forEach((f, j) => { const y = Y(tot[j]); j ? g.lineTo(X(f), y) : g.moveTo(X(f), y); });
+    g.stroke();
+    if (!S.on) { g.fillStyle = "#8b93a3"; g.textAlign = "right"; g.fillText("EQ off (bypassed)", W - PADR - 4, PADT + 12); }
+
+    dots = [];
+    for (const { b, i } of act) {
+      const x = X(bf(b)), y = Y(bg(b)), r = (i === a) ? 9 : 7.5;
+      dots.push({ i, x, y });
+      if (i === sel) { g.beginPath(); g.arc(x, y, r + 4, 0, 2 * Math.PI); g.strokeStyle = COLS[i] + "70"; g.lineWidth = 1; g.stroke(); }
+      g.beginPath(); g.arc(x, y, r, 0, 2 * Math.PI); g.fillStyle = (i === a) ? COLS[i] : COLS[i] + "cc"; g.fill();
+      g.strokeStyle = "#0c0e12"; g.lineWidth = 1; g.stroke();
+      g.fillStyle = "#0c0e12"; g.font = "600 10px Segoe UI, system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+      g.fillText(i + 1, x, y + 0.5); g.textBaseline = "alphabetic"; g.font = "11px Segoe UI, system-ui, sans-serif";
+    }
+  }
+  const fmtHz = f => f >= 1000 ? (f / 1000).toFixed(f >= 10000 ? 1 : 2) + " kHz" : Math.round(f) + " Hz";
+  const fmtDb = d => (d > 0 ? "+" : "") + d.toFixed(1) + " dB";
+  const pos = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  function hit(x, y) { let best = -1, bd = 14; for (const d of dots) { const dd = Math.hypot(x - d.x, y - d.y); if (dd < bd) { bd = dd; best = d.i; } } return best; }
+  function readout(x) {
+    const S = set(), f = Fx(x), w = 2 * Math.PI * f / fs();
+    let d = 0; for (const b of S.b) if (b[0]) d += magDb(bandCoef(b), w);
+    $("peqCur").textContent = `${fmtHz(f)}  ${fmtDb(d)}`;
+  }
+  function bandText(i) { const b = set().b[i]; return `Band ${i + 1}  ${TYPES[b[0]]}  ${fmtHz(bf(b))}  ${fmtDb(bg(b))}  Q ${bq(b).toFixed(2)}`; }
+  cv.addEventListener("pointerdown", e => {
+    if (!eq) return;
+    const { x, y } = pos(e), h = hit(x, y);
+    if (h >= 0) { drag = h; select(h); cv.setPointerCapture(e.pointerId); cv.style.cursor = "grabbing"; e.preventDefault(); }
+    else select(-1);
+  });
+  cv.addEventListener("pointermove", e => {
+    if (!eq) return;
+    const { x, y } = pos(e);
+    if (drag >= 0) {
+      const b = set().b[drag];
+      b[1] = Math.round(Fx(x)); b[2] = Math.round(clamp(Dy(y), -GMAX, GMAX) * 10) * 10;
+      changedBand(drag); $("peqCur").textContent = bandText(drag);
+      return;
+    }
+    const h = hit(x, y);
+    if (h !== hover) { hover = h; draw(); }
+    cv.style.cursor = h >= 0 ? "grab" : "crosshair";
+    if (h >= 0) $("peqCur").textContent = bandText(h); else readout(x);
+  });
+  const endDrag = () => { if (drag >= 0) { sendBand(drag, true); drag = -1; cv.style.cursor = "crosshair"; draw(); } };
+  cv.addEventListener("pointerup", endDrag);
+  cv.addEventListener("pointercancel", endDrag);
+  cv.addEventListener("pointerleave", () => { if (drag < 0 && hover >= 0) { hover = -1; draw(); } $("peqCur").innerHTML = "&nbsp;"; });
+  cv.addEventListener("wheel", e => {
+    if (!eq) return;
+    const { x, y } = pos(e), h = hit(x, y), t = h >= 0 ? h : sel;
+    if (t < 0) return;
+    e.preventDefault();
+    const b = set().b[t];
+    b[3] = Math.round(clamp(bq(b) * Math.pow(1.07, e.deltaY > 0 ? -1 : 1), QMIN, QMAX) * 1000);
+    changedBand(t); $("peqCur").textContent = bandText(t);
+  }, { passive: false });
+  cv.addEventListener("dblclick", e => {
+    if (!eq) return;
+    const { x, y } = pos(e);
+    if (hit(x, y) < 0) addBand(Math.round(Fx(x)), Math.round(clamp(Dy(y), -GMAX, GMAX) * 10) * 10);
+  });
+
+  /* ---- bands ---- */
+  function select(i) { sel = i; updInsp(); draw(); $("peqDel").disabled = sel < 0; }
+  function addBand(f, g = 0) {
+    const S = set(), i = S.b.findIndex(b => !b[0]);
+    if (i < 0) { toast("All 12 bands are in use"); return; }
+    if (f === undefined) {
+      const used = S.b.filter(b => b[0]).map(b => b[1]);
+      f = [1000, 250, 4000, 100, 8000, 500, 2000, 60, 12000, 400, 6000, 150].find(c => used.every(u => Math.abs(Math.log2(c / u)) > 0.5)) || 1000;
+    }
+    S.b[i] = [1, f, g, 1000];
+    select(i); changedBand(i, true); renderCount();
+  }
+  function delBand() {
+    if (sel < 0) return;
+    const i = sel; set().b[i][0] = 0;
+    select(-1); changedBand(i, true); renderCount();
+  }
+  function applyBands(list) {                     /* [{t, f, g (dB), q}] -> replaces the current set */
+    const S = set(), n = Math.min(NB, list.length);
+    for (let i = 0; i < NB; i++) {
+      if (i < n) { const b = list[i]; S.b[i] = [b.t, Math.round(clamp(b.f, 10, 24000)), Math.round(clamp(b.g, -30, 30) * 100), Math.round(clamp(b.q, 0.1, 20) * 1000)]; }
+      else S.b[i][0] = 0;
+      sendBand(i, true);
+    }
+    sel = -1; if (eq.act) eq.act[cur] = -1; renderAll();
+    if (list.length > NB) toast(`${list.length} filters - only the first ${NB} were used`);
+  }
+
+  /* ---- inspector ---- */
+  const insp = {};
+  function buildInsp() {
+    const p = $("peqInsp");
+    const h = document.createElement("h3"); p.append(h); insp.title = h;
+    const ty = document.createElement("select");
+    TYPES.slice(1).forEach((t, k) => { const o = document.createElement("option"); o.value = k + 1; o.textContent = t; ty.append(o); });
+    ty.onchange = () => { if (sel < 0) return; set().b[sel][0] = +ty.value; changedBand(sel, true); };
+    insp.type = ty;
+    insp.rows = [row(p, "Type", ty, document.createElement("span"))];
+    const mk = (label, sMin, sMax, sStep, s2v, v2s, nStep, vMin, vMax, fmt, put, get) => {
+      const r = document.createElement("input"); r.type = "range"; r.min = sMin; r.max = sMax; r.step = sStep;
+      const n = document.createElement("input"); n.type = "number"; n.step = nStep; n.min = vMin; n.max = vMax;
+      r.oninput = () => { if (sel < 0) return; const v = s2v(+r.value); put(set().b[sel], v); n.value = fmt(v); changedBand(sel); };
+      r.onchange = () => { if (sel >= 0) sendBand(sel, true); };
+      n.onchange = () => {
+        if (sel < 0) return;
+        let v = +n.value; if (!isFinite(v)) return;
+        v = clamp(v, vMin, vMax); put(set().b[sel], v); changedBand(sel, true);
+      };
+      insp.rows.push(row(p, label, r, n));
+      return { upd: b => { const v = get(b); r.value = v2s(v); n.value = fmt(v); } };
+    };
+    insp.f = mk("Freq", 0, 1000, 1, s => FMIN * Math.pow(FMAX / FMIN, s / 1000), v => Math.log(v / FMIN) / Math.log(FMAX / FMIN) * 1000,
+                1, FMIN, FMAX, v => Math.round(v), (b, v) => b[1] = Math.round(v), b => bf(b));
+    insp.g = mk("Gain dB", -GMAX, GMAX, 0.1, s => s, v => v, 0.1, -GMAX, GMAX, v => v.toFixed(1),
+                (b, v) => b[2] = Math.round(v * 10) * 10, b => bg(b));
+    insp.q = mk("Q", 0, 1000, 1, s => QMIN * Math.pow(QMAX / QMIN, s / 1000), v => Math.log(v / QMIN) / Math.log(QMAX / QMIN) * 1000,
+                0.01, QMIN, QMAX, v => v.toFixed(2), (b, v) => b[3] = Math.round(v * 1000), b => bq(b));
+  }
+  function updInsp() {
+    const has = eq && sel >= 0 && set().b[sel][0];
+    $("peqInspEmpty").hidden = !!has;
+    insp.title.hidden = !has; insp.rows.forEach(r => r.hidden = !has);
+    if (!has) return;
+    const b = set().b[sel];
+    insp.title.textContent = "Band " + (sel + 1); insp.title.style.color = COLS[sel];
+    insp.type.value = b[0];
+    if (document.activeElement && document.activeElement.type === "number") return;   /* user typing */
+    insp.f.upd(b); insp.g.upd(b); insp.q.upd(b);
+  }
+
+  /* ---- top bar, outputs, info, presets ---- */
+  function renderTop() {
+    document.querySelectorAll("#peqSet button").forEach(b => b.classList.toggle("on", +b.dataset.s === cur));
+    $("peqOn").checked = !!set().on;
+    $("peqOnLbl").textContent = set().on ? "On" : "Off (bypass)";
+  }
+  function renderOuts() {
+    const box = $("peqOuts");
+    box.hidden = cur !== 0;
+    if (cur !== 0) return;
+    if (!box.childElementCount)
+      for (const [bit, name] of OUTS_M) {
+        const l = document.createElement("label"), cb = document.createElement("input");
+        cb.type = "checkbox"; cb.dataset.bit = bit; cb.onchange = () => toggleOut(bit, cb);
+        l.append(cb, document.createTextNode(" " + name + (bit >= 8 ? " (2 ch)" : ""))); box.append(l);
+      }
+    const S = eq.sets[0], free = eq.lim - chUsed(S.on, S.mask, eq.sets[1].on);
+    box.querySelectorAll("input").forEach(cb => {
+      const bit = +cb.dataset.bit, on = !!(S.mask >> bit & 1), dis = !on && S.on && (bit >= 8 ? 2 : 1) > free;
+      const dropped = on && S.on && !(eq.eff >> bit & 1);
+      cb.checked = on; cb.disabled = dis;
+      cb.parentElement.classList.toggle("dis", dis);
+      cb.parentElement.style.color = dropped ? "var(--warn)" : "";
+      cb.parentElement.title = dis ? `EQ channel limit at this sample rate (${eq.lim})` : dropped ? "over the channel limit: not processed" : "";
+    });
+  }
+  function toggleOut(bit, cb) {
+    const S = eq.sets[0], m = cb.checked ? S.mask | 1 << bit : S.mask & ~(1 << bit);
+    if (cb.checked && S.on && chUsed(1, m, eq.sets[1].on) > eq.lim) {
+      cb.checked = false;
+      toast(`EQ limit at ${fs() / 1000} kHz: ${eq.lim} channels (headphones 2, Line 1, AES 2)`); return;
+    }
+    S.mask = m; sendCfg(0); renderOuts(); renderInfo(); draw();
+  }
+  function renderInfo() {
+    const S0 = eq.sets[0], S1 = eq.sets[1], used = chUsed(S0.on, S0.mask, S1.on);
+    /* gain staging (device): the EQ input is lowered by the max boost, the volume stage adds it back */
+    const hr = eq.hr ? eq.hr[cur] / 100 : 0, vol = st ? (cur ? st.vol_hp : st.vol_line) : 0;
+    const room = vol <= VOL_MUTE ? 99 : -vol / 2, short = Math.max(0, hr - room);
+    let t = `EQ channels ${used} / ${eq.lim} at ${fs() / 1000} kHz  ·  max boost ${fmtDb(maxBoost())}`;
+    if (hr > 0) t += short > 0.01 ? `  ·  headroom ${hr.toFixed(1)} dB, at this volume the level is ${short.toFixed(1)} dB lower (no clipping)`
+                                  : `  ·  headroom ${hr.toFixed(1)} dB, compensated at the volume stage (no clipping, level unchanged)`;
+    const drop = [];
+    if (S1.on && !eq.hpok) drop.push("Headphones");
+    if (S0.on) for (const [bit, name] of OUTS_M) if ((S0.mask >> bit & 1) && !(eq.eff >> bit & 1)) drop.push(name);
+    if (drop.length) t += `  ·  not processed (limit): ${drop.join(", ")}`;
+    $("peqInfo").textContent = t;
+    $("peqInfo").style.color = drop.length ? "var(--warn)" : "";
+    if (document.activeElement !== $("peqPreR")) $("peqPreR").value = set().pre / 100;
+    $("peqPreV").textContent = (set().pre / 100).toFixed(1) + " dB";
+  }
+  function renderCount() { $("peqCount").textContent = `${set().b.filter(b => b[0]).length} / ${NB} bands`; }
+  function btn(t, dis, fn) { const b = document.createElement("button"); b.textContent = t; b.disabled = dis; b.onclick = fn; return b; }
+  function renderPresets() {
+    const box = $("peqPreRows"), names = (eq.presets && eq.presets[cur]) || [];
+    box.innerHTML = "";
+    for (let k = 0; k < 4; k++) {
+      const nm = names[k] || "", r = document.createElement("div"); r.className = "prow";
+      const act = !!nm && eq.act && eq.act[cur] === k;
+      const no = document.createElement("span"); no.className = "note"; no.textContent = k + 1;
+      const n = document.createElement("span"); n.className = "pn" + (nm ? "" : " empty") + (act ? " act" : "");
+      n.textContent = nm || "empty";
+      if (act) { const t = document.createElement("span"); t.className = "acttag"; t.textContent = "active"; n.append(t); }
+      r.append(no, n,
+        btn("Load", !nm, () => { send(`eqp load ${cur} ${k}`); busyUntil = 0; setTimeout(() => send("eq"), 300); toast(`Loaded "${nm}"`); }),
+        btn("Save", false, () => {
+          let name = prompt("Preset name (letters, digits, space - . + ( ), up to 15):", nm || (cur ? "Headphones " : "Room ") + (k + 1));
+          if (name === null) return;
+          name = name.replace(/[^A-Za-z0-9 \-.+()]/g, "").slice(0, 15).trim() || "Preset " + (k + 1);
+          if (nm && !confirm(`Overwrite preset ${k + 1} "${nm}"?`)) return;
+          setTimeout(() => { send(`eqp save ${cur} ${k} ${name.replace(/ /g, "_")}`); setTimeout(() => send("eq"), 300); }, 150);
+        }),
+        btn("Delete", !nm, () => { if (confirm(`Delete preset "${nm}"?`)) { send(`eqp del ${cur} ${k}`); setTimeout(() => send("eq"), 300); } }));
+      box.append(r);
+    }
+  }
+  function renderAll() {
+    if (!eq) return;
+    renderTop(); renderOuts(); renderInfo(); renderCount(); renderPresets(); updInsp(); draw(); updEqBadges();
+    $("peqDel").disabled = sel < 0;
+  }
+
+  /* ---- import / export ---- */
+  function parseText(txt) {
+    const out = [], re = /Filter\s*\d*\s*:\s*(ON|OFF)\s+([A-Z]+)(?:\s+\d+\s*dB)?\s+Fc\s+([\d.]+)\s*Hz(?:\s+Gain\s+(-?[\d.]+)\s*dB)?(?:\s+Q\s+([\d.]+))?/gi;
+    let m;
+    while ((m = re.exec(txt))) {
+      if (m[1].toUpperCase() !== "ON") continue;
+      const ty = m[2].toUpperCase(), t = (ty === "PK" || ty === "PEQ") ? 1 : /^LS/.test(ty) ? 2 : /^HS/.test(ty) ? 3 : 0;
+      if (!t) continue;
+      out.push({ t, f: +m[3], g: m[4] !== undefined ? +m[4] : 0, q: m[5] !== undefined ? +m[5] : (t === 1 ? 1 : 0.707) });
+    }
+    return out;
+  }
+  function exportSet() {
+    const S = set(), o = { device: "audio-interface-peq", version: 1, set: cur ? "headphones" : "main", preamp_db: S.pre / 100,
+      bands: S.b.filter(b => b[0]).map(b => ({ type: ["", "peak", "lowshelf", "highshelf"][b[0]], freq: b[1], gain: b[2] / 100, q: b[3] / 1000 })) };
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(o, null, 2)], { type: "application/json" }));
+    a.download = `eq-${o.set}-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click(); URL.revokeObjectURL(a.href);
+  }
+  async function importFile(file) {
+    const txt = await file.text();
+    try {
+      const o = JSON.parse(txt), T = { peak: 1, lowshelf: 2, highshelf: 3 };
+      if (!o.bands) throw 0;
+      applyBands(o.bands.filter(b => T[b.type]).map(b => ({ t: T[b.type], f: +b.freq, g: +b.gain, q: +b.q })));
+      toast(`Imported ${Math.min(NB, o.bands.length)} bands into ${cur ? "Headphones" : "Main"}`);
+    } catch (e) {
+      const l = parseText(txt);
+      if (!l.length) { alert("No EQ bands found in this file."); return; }
+      applyBands(l); toast(`Imported ${Math.min(NB, l.length)} filters into ${cur ? "Headphones" : "Main"}`);
+    }
+  }
+
+  /* ---- Auto-EQ (ported from the Speaker DSP page) ---- */
+  const AE = (() => {
+    const num = (id, d) => { const v = parseFloat($(id).value); return isFinite(v) ? v : d; };
+    function parseMeasurement(text) {
+      const pts = [];
+      for (const raw of text.split(/\r?\n/)) {
+        const line = raw.trim();
+        if (!line || line[0] === "*" || line[0] === "#" || line[0] === ";") continue;
+        const t = line.split(/[\s,;]+/), f = parseFloat(t[0]), spl = parseFloat(t[1]);
+        if (isFinite(f) && isFinite(spl) && f > 0) pts.push({ f, spl });
+      }
+      pts.sort((a, b) => a.f - b.f);
+      const out = [];
+      for (const p of pts) {
+        if (out.length && Math.abs(out[out.length - 1].f - p.f) < 1e-9) { const q = out[out.length - 1]; q.spl = (q.spl + p.spl) / 2; }
+        else out.push({ ...p });
+      }
+      return out;
+    }
+    const makeGrid = (lo, hi, n) => Float64Array.from({ length: n }, (_, i) => Math.pow(10, Math.log10(lo) + (Math.log10(hi) - Math.log10(lo)) * i / (n - 1)));
+    function interp(pts, grid) {
+      const n = pts.length, lx = pts.map(p => Math.log10(p.f)), out = new Float64Array(grid.length);
+      let j = 0;
+      for (let i = 0; i < grid.length; i++) {
+        const lf = Math.log10(grid[i]);
+        if (lf <= lx[0]) { out[i] = pts[0].spl; continue; }
+        if (lf >= lx[n - 1]) { out[i] = pts[n - 1].spl; continue; }
+        while (j < n - 2 && lx[j + 1] < lf) j++;
+        out[i] = pts[j].spl + (lf - lx[j]) / (lx[j + 1] - lx[j]) * (pts[j + 1].spl - pts[j].spl);
+      }
+      return out;
+    }
+    function smooth(spl, grid, oct) {
+      const n = spl.length;
+      if (!(oct > 0)) return spl.slice();
+      const ppo = (n - 1) / Math.log2(grid[n - 1] / grid[0]), half = Math.max(1, Math.round(ppo * oct / 2)), pre = new Float64Array(n + 1);
+      for (let i = 0; i < n; i++) pre[i + 1] = pre[i] + spl[i];
+      return Float64Array.from({ length: n }, (_, i) => { const a = Math.max(0, i - half), b = Math.min(n - 1, i + half); return (pre[b + 1] - pre[a]) / (b - a + 1); });
+    }
+    function flatTarget(grid, sm, lo, hi, tilt) {
+      let s = 0, c = 0;
+      for (let i = 0; i < grid.length; i++) if (grid[i] >= lo && grid[i] <= hi) { s += sm[i]; c++; }
+      const base = c ? s / c : 0, fRef = Math.sqrt(lo * hi), t = Float64Array.from(grid, f => base + tilt * Math.log2(f / fRef));
+      let ts = 0, tc = 0;
+      for (let i = 0; i < grid.length; i++) if (grid[i] >= lo && grid[i] <= hi) { ts += t[i]; tc++; }
+      const off = base - (tc ? ts / tc : 0);
+      return t.map(v => v + off);
+    }
+    function fit(grid, sm, target, o) {
+      const n = grid.length, w = Float64Array.from(grid, f => 2 * Math.PI * f / fs()), resid = Float64Array.from(sm, (v, i) => target[i] - v);
+      const inR = Array.from(grid, f => f >= o.lo && f <= o.hi), out = [], fsum = new Float64Array(n);
+      for (let k = 0; k < o.numBands; k++) {
+        let bi = -1, bv = 0;
+        for (let i = 0; i < n; i++) if (inR[i] && Math.abs(resid[i]) > Math.abs(bv)) { bv = resid[i]; bi = i; }
+        if (bi < 0 || Math.abs(bv) < o.stopDb) break;
+        const f0 = grid[bi], g = bv > 0 ? Math.min(bv, o.maxBoost) : Math.max(bv, -o.maxCut), sgn = Math.sign(bv), halfMag = Math.abs(bv) / 2;
+        let lo = bi, hi = bi;
+        while (lo > 0 && Math.sign(resid[lo - 1]) === sgn && Math.abs(resid[lo - 1]) >= halfMag) lo--;
+        while (hi < n - 1 && Math.sign(resid[hi + 1]) === sgn && Math.abs(resid[hi + 1]) >= halfMag) hi++;
+        let bw = Math.log2(grid[hi] / grid[lo]);
+        if (!isFinite(bw) || bw <= 0) bw = 2 / ((n - 1) / Math.log2(grid[n - 1] / grid[0]));
+        const tb = Math.pow(2, bw);
+        let Q = Math.sqrt(tb) / (tb - 1);
+        if (!isFinite(Q) || Q <= 0) Q = 1;
+        Q = clamp(Q, o.qMin, o.qMax);
+        const c = coef(1, f0, g, Q, fs());
+        for (let i = 0; i < n; i++) { const d = magDb(c, w[i]); resid[i] -= d; fsum[i] += d; }
+        out.push({ freq: f0, gain: g, q: Q });
+      }
+      return { bands: out, fsum };
+    }
+    const rms = (a, grid, lo, hi) => { let s = 0, c = 0; for (let i = 0; i < a.length; i++) if (grid[i] >= lo && grid[i] <= hi) { s += a[i] * a[i]; c++; } return c ? Math.sqrt(s / c) : 0; };
+    let RAW = null, LAST = null;
+    const vis = { raw: true, smoothed: true, target: true, filters: true, predicted: true };
+    function loaded(pts, name) {
+      RAW = pts;
+      const ok = pts.length >= 4;
+      $("aeMeta").textContent = ok ? `${name} · ${pts.length} points · ${Math.round(pts[0].f)} Hz - ${(pts[pts.length - 1].f / 1000).toFixed(1)} kHz` : "No usable data rows found.";
+      $("aeRun").disabled = !ok;
+      $("aeRunNote").textContent = ok ? "Ready - adjust the settings and compute." : "Need at least 4 points.";
+      if (ok) { $("aeLo").value = Math.max(20, Math.round(pts[0].f)); $("aeHi").value = Math.min(20000, Math.round(pts[pts.length - 1].f)); }
+    }
+    function demo() {
+      const pts = [];
+      for (let i = 0; i < 300; i++) {
+        const f = 20 * Math.pow(1000, i / 299);
+        pts.push({ f, spl: 83 - 2 * Math.log2(f / 1000) + 6 * Math.exp(-Math.pow(Math.log2(f / 55) / 0.18, 2))
+          - 5 * Math.exp(-Math.pow(Math.log2(f / 120) / 0.22, 2)) + 4 * Math.exp(-Math.pow(Math.log2(f / 1800) / 0.5, 2))
+          - 3.5 * Math.exp(-Math.pow(Math.log2(f / 6500) / 0.35, 2)) + (Math.sin(i * 1.7) + Math.sin(i * 0.37)) * 0.4 });
+      }
+      loaded(pts, "demo measurement");
+    }
+    function compute() {
+      if (!RAW) return;
+      let lo = num("aeLo", 20), hi = num("aeHi", 20000);
+      if (hi <= lo) { $("aeRunNote").textContent = "Range high must be above range low."; return; }
+      lo = Math.max(lo, RAW[0].f); hi = Math.min(hi, RAW[RAW.length - 1].f);
+      const o = { lo, hi, numBands: clamp(Math.round(num("aeNb", 10)), 1, NB), maxBoost: Math.max(0, num("aeBoost", 6)),
+                  maxCut: Math.max(0, num("aeCut", 12)), qMin: Math.max(0.1, num("aeQmin", 0.5)), qMax: Math.min(QMAX, num("aeQmax", 8)),
+                  stopDb: Math.max(0, num("aeStop", 0.5)) };
+      const N = 480, grid = makeGrid(Math.min(lo, RAW[0].f), Math.max(hi, RAW[RAW.length - 1].f), N), raw = interp(RAW, grid);
+      const v = parseFloat($("aeSmooth").value), sm = smooth(raw, grid, v > 0 ? 1 / v : 0);
+      const target = $("aeTmode").value === "trend" ? smooth(sm, grid, Math.max(0.25, num("aeTrendW", 1))) : flatTarget(grid, sm, lo, hi, num("aeTilt", 0));
+      const r = fit(grid, sm, target, o), pred = sm.map((x, i) => x + r.fsum[i]);
+      LAST = { grid, raw, sm, target, fsum: r.fsum, pred, bands: r.bands, lo, hi,
+               before: rms(sm.map((x, i) => x - target[i]), grid, lo, hi), after: rms(pred.map((x, i) => x - target[i]), grid, lo, hi) };
+      $("aeStats").textContent = `${r.bands.length} filters  ·  flatness ${LAST.before.toFixed(2)} -> ${LAST.after.toFixed(2)} dB rms`;
+      $("aeApply").disabled = !r.bands.length;
+      plot();
+    }
+    function plot() {
+      const s = LAST, c = $("aeCv");
+      if (!s || !c.clientWidth) return;
+      const dpr = window.devicePixelRatio || 1, cw = c.clientWidth, chh = c.clientHeight;
+      c.width = cw * dpr; c.height = chh * dpr;
+      const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, cw, chh);
+      const mL = 40, mR = 10, mT = 10, mB = 24, w = cw - mL - mR, h = chh - mT - mB;
+      const x = f => mL + (Math.log10(f) - Math.log10(20)) / 3 * w;
+      let ylo = 1e9, yhi = -1e9;
+      for (const a of [s.sm, s.target, s.pred]) a.forEach((v, i) => { if (s.grid[i] >= 20 && s.grid[i] <= 20000) { ylo = Math.min(ylo, v); yhi = Math.max(yhi, v); } });
+      ylo = Math.floor((ylo - 3) / 6) * 6; yhi = Math.ceil((yhi + 3) / 6) * 6; if (yhi - ylo < 18) yhi = ylo + 18;
+      const y = v => mT + (yhi - v) / (yhi - ylo) * h;
+      g.font = "11px Segoe UI, system-ui, sans-serif"; g.lineWidth = 1; g.textAlign = "center";
+      for (const f of [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]) {
+        g.strokeStyle = "#20252f"; g.beginPath(); g.moveTo(x(f), mT); g.lineTo(x(f), mT + h); g.stroke();
+        g.fillStyle = "#6b7383"; g.fillText(f >= 1000 ? f / 1000 + "k" : f, x(f), chh - 7);
+      }
+      g.textAlign = "right";
+      for (let v = ylo; v <= yhi; v += 6) { g.strokeStyle = "#20252f"; g.beginPath(); g.moveTo(mL, y(v)); g.lineTo(mL + w, y(v)); g.stroke(); g.fillStyle = "#6b7383"; g.fillText(v, mL - 5, y(v) + 4); }
+      const line = (a, col, wd, dash) => {
+        g.save(); g.beginPath(); g.rect(mL, mT, w, h); g.clip();
+        g.strokeStyle = col; g.lineWidth = wd; g.setLineDash(dash || []); g.beginPath();
+        let started = false;
+        a.forEach((v, i) => { const f = s.grid[i]; if (f < 20 || f > 20000) return; started ? g.lineTo(x(f), y(v)) : (g.moveTo(x(f), y(v)), started = true); });
+        g.stroke(); g.restore();
+      };
+      if (vis.raw) line(s.raw, "#59606e", 1);
+      if (vis.filters) line(s.target.map((t, i) => t + s.fsum[i]), "#3fb6ff", 1, [4, 3]);
+      if (vis.target) line(s.target, "#9a7ad0", 1.25, [5, 4]);
+      if (vis.smoothed) line(s.sm, "#e6e8ec", 1.75);
+      if (vis.predicted) line(s.pred, "#3ddc84", 2);
+    }
+    function readFile(f) { const r = new FileReader(); r.onload = () => loaded(parseMeasurement(r.result), f.name); r.readAsText(f); }
+    function wire() {
+      const d = $("aeDrop");
+      d.onclick = () => $("aeFile").click();
+      $("aeFile").onchange = e => { if (e.target.files[0]) readFile(e.target.files[0]); e.target.value = ""; };
+      ["dragenter", "dragover"].forEach(ev => d.addEventListener(ev, e => { e.preventDefault(); d.classList.add("over"); }));
+      ["dragleave", "drop"].forEach(ev => d.addEventListener(ev, e => { e.preventDefault(); d.classList.remove("over"); }));
+      d.addEventListener("drop", e => { const f = e.dataTransfer.files[0]; if (f) readFile(f); });
+      $("aeDemo").onclick = demo;
+      $("aeRun").onclick = compute;
+      $("aeLegend").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; vis[b.dataset.k] = !vis[b.dataset.k]; b.classList.toggle("off", !vis[b.dataset.k]); plot(); });
+      $("aeApply").onclick = () => {
+        if (!LAST) return;
+        applyBands(LAST.bands.map(b => ({ t: 1, f: b.freq, g: b.gain, q: b.q })));
+        $("cPeqAuto").hidden = true; toast(`Auto-EQ: ${LAST.bands.length} filters applied to ${cur ? "Headphones" : "Main"}`);
+      };
+      $("aeClose").onclick = () => $("cPeqAuto").hidden = true;
+    }
+    return { wire, plot };
+  })();
+
+  /* ---- wiring ---- */
+  function init() {
+    buildInsp(); updInsp();
+    document.querySelectorAll("#peqSet button").forEach(b => b.onclick = () => { cur = +b.dataset.s; sel = -1; renderAll(); });
+    $("peqOn").onchange = () => {
+      if (!eq) return;
+      const S = set(), on = $("peqOn").checked;
+      if (on) {
+        const u = cur === 0 ? chUsed(1, S.mask, eq.sets[1].on) : chUsed(eq.sets[0].on, eq.sets[0].mask, 1);
+        if (u > eq.lim) {
+          $("peqOn").checked = false;
+          toast(`Not enough EQ channels at ${fs() / 1000} kHz (limit ${eq.lim}): untick main-EQ outputs first`); return;
+        }
+      }
+      S.on = on ? 1 : 0; sendCfg(); renderAll();
+    };
+    $("peqPreR").oninput = () => {                 /* manual preamp (no automatic level change) */
+      if (!eq) return;
+      set().pre = Math.round(+$("peqPreR").value * 100); sendCfg(); edited(); renderInfo();
+    };
+    $("peqAdd").onclick = () => eq && addBand();
+    $("peqDel").onclick = delBand;
+    $("peqExp").onclick = () => eq && exportSet();
+    $("peqImp").onclick = () => $("peqFile").click();
+    $("peqFile").onchange = e => { if (e.target.files[0] && eq) importFile(e.target.files[0]); e.target.value = ""; };
+    $("peqTxtBtn").onclick = () => { $("cPeqTxt").hidden = false; $("cPeqTxt").scrollIntoView({ behavior: "smooth", block: "nearest" }); };
+    $("peqTxtCancel").onclick = () => $("cPeqTxt").hidden = true;
+    $("peqTxt").oninput = () => { const n = parseText($("peqTxt").value).length; $("peqTxtNote").textContent = n ? `${n} filter${n > 1 ? "s" : ""} found` : ""; };
+    $("peqTxtApply").onclick = () => {
+      if (!eq) return;
+      const l = parseText($("peqTxt").value);
+      if (!l.length) { toast("No filters found in the text"); return; }
+      applyBands(l); $("cPeqTxt").hidden = true; toast(`${Math.min(NB, l.length)} filters applied to ${cur ? "Headphones" : "Main"}`);
+    };
+    $("peqAutoBtn").onclick = () => {
+      $("cPeqAuto").hidden = false;
+      requestAnimationFrame(() => { AE.plot(); $("cPeqAuto").scrollIntoView({ behavior: "smooth", block: "nearest" }); });
+    };
+    AE.wire();
+    let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { draw(); AE.plot(); }, 100); });
+  }
+  return { init, onJson, draw, get sets() { return eq && eq.sets; }, get state() { return eq; },
+           restore(sets) {                         /* backup restore: both sets */
+             if (!Array.isArray(sets)) return 0;
+             let n = 0;
+             sets.forEach((S, s) => {
+               if (!S || !Array.isArray(S.b)) return;
+               S.b.forEach((b, i) => { send(`eqb ${s} ${i} ${b[0] | 0} ${b[1] | 0} ${b[2] | 0} ${b[3] | 0}`); n++; });
+               send(`eqc ${s} ${S.on ? 1 : 0} ${S.mask | 0} ${S.pre | 0}`); n++;
+             });
+             setTimeout(() => send("eq"), 600);
+             return n;
+           } };
+})();
+
+/* ---------------- backup / restore / update ---------------- */
+function backup() {
+  if (!st) return;
+  const o = { device: "audio-interface", version: 2, saved: new Date().toISOString(), settings: {} };
+  for (const k of BACKUP_KEYS) o.settings[k] = st[k];
+  if (PEQ.sets) o.peq = PEQ.sets;               /* parametric EQ (both sets; presets stay on the device) */
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(o, null, 2)], { type: "application/json" }));
+  a.download = "audio-interface-settings-" + new Date().toISOString().slice(0, 10) + ".json";
+  a.click(); URL.revokeObjectURL(a.href);
+}
+async function restore(file) {
+  let o;
+  try { o = JSON.parse(await file.text()); } catch (e) { alert("Not a settings file."); return; }
+  const s = o.settings || o;
+  if (!s || typeof s !== "object") { alert("Not a settings file."); return; }
+  if ((o.version || 1) < 2) {                 /* version 1: colours were palette indices */
+    const pal = i => { const c = COLORS[i] || COLORS[0]; return c[1] << 16 | c[2] << 8 | c[3]; };
+    if ("ph_color" in s) s.ph_color = pal(s.ph_color);
+    if ("gain_color" in s) s.gain_color = pal(s.gain_color);
+    if (s.vu_col) s.vu_col.forEach(c => { c[0] = pal(c[0]); c[1] = pal(c[1]); });
+  }
+  if (s.in_48v && s.in_48v.some(v => v) && !confirm("The backup switches 48 V phantom power ON for at least one input. Apply that too?"))
+    s.in_48v = [0, 0];
+  const lines = [];
+  const put = (k, v, idx = []) => { if (Array.isArray(v)) v.forEach((x, i) => put(k, x, idx.concat([i]))); else lines.push(`set ${k} ${idx.concat([v | 0]).join(" ")}`); };
+  const LINKS = ["flt_link", "mon_link"];                     /* values first unlinked, links last */
+  for (const k of LINKS) if (k in s) lines.push(`set ${k} 0`);
+  for (const k of BACKUP_KEYS) if (k in s && !LINKS.includes(k)) put(k, s[k]);
+  for (const k of LINKS) if (k in s) put(k, s[k]);
+  for (const l of lines) send(l);
+  const nq = o.peq ? PEQ.restore(o.peq) : 0;
+  toast(`Restored ${lines.length + nq} values`);
+  setTimeout(getAll, 400);
+}
+async function updateMode() {
+  if (!confirm("Restart the interface into update mode (USB bootloader)?\n\nAudio stops. Install the firmware with updater.html " +
+               "(or tools/usbflash.py) afterwards; the interface restarts normally after flashing or a power cycle.\n\n" +
+               "Note: updater.html does this restart by itself - you don't need this button for an update.")) return;
+  send("boot");
+  setTimeout(async () => { await disconnect(); toast("Update mode - open updater.html now", 6000); }, 300);
+}
+
+/* ---------------- wiring ---------------- */
+build();
+PEQ.init();
+applyTips();
+document.querySelectorAll("#nav button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+{ let t = "levels"; try { t = localStorage.getItem("aif_tab") || t; } catch (e) {} showTab(t); }
+document.getElementById("btnConnect").onclick = () => connected ? disconnect() : connect();
+document.getElementById("btnBackup").onclick = backup;
+document.getElementById("btnRestore").onclick = () => document.getElementById("fileRestore").click();
+document.getElementById("fileRestore").onchange = e => { if (e.target.files[0]) restore(e.target.files[0]); e.target.value = ""; };
+document.getElementById("btnUpdate").onclick = updateMode;
+if ("serial" in navigator) navigator.serial.addEventListener("disconnect", e => { if (port && e.target === port) disconnect(); });
+else setStatus("this browser has no Web Serial - use Chrome or Edge", false);
+</script>
+</body>
+</html>

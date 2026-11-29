@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D-FACE Firmware Updater</title>
+<!--
+  Web firmware updater for the CH32H417 / RP2354 audio interface (D-FACE).
+  Chrome or Edge (Web Serial API). Works from the local disk (double-click) or hosted, e.g. GitHub Pages.
+  Loads a release bundle (*.aifw, tools/make_release.py): from the file picker / drag & drop, from ?fw=<url>,
+  or firmware/latest.aifw next to this page when hosted.
+  Talks to the running interface (USB 1209:A417/A418, "@boot" = restart into the bootloader) and to the USB
+  bootloader (1209:A419, or B007 before 2026-11-29; protocol in Boot/User/main.c - same as tools/usbflash.py).
+  Install order: invalidate V3F (first page erased) -> RP2354 -> V5F -> V3F (first chunk last) -> restart.
+  An interruption anywhere therefore leaves the board in the bootloader ("No valid app"): just run it again.
+-->
+<style>
+  :root {
+    --bg: #0f1115; --card: #171a21; --card2: #1d212a; --line: #2a2f3a; --text: #e6e8ec; --dim: #8b93a3;
+    --acc: #3fb6ff; --ok: #3ddc84; --warn: #ffb020; --bad: #ff4d4f;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 20px; margin: 0 0 4px; font-weight: 600; }
+  .sub { color: var(--dim); margin: 0 0 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 0 0 10px; font-weight: 600; }
+  .num { display: inline-flex; width: 20px; height: 20px; border-radius: 50%; background: var(--card2); border: 1px solid var(--line);
+         align-items: center; justify-content: center; font-size: 11px; margin-right: 6px; color: var(--text); }
+  button { font: inherit; color: var(--text); background: var(--card2); border: 1px solid var(--line); border-radius: 7px;
+           padding: 8px 14px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--acc); }
+  button.primary { background: var(--acc); border-color: var(--acc); color: #04121c; font-weight: 600; }
+  button:disabled { opacity: .45; cursor: default; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  #drop { border: 1.5px dashed var(--line); border-radius: 8px; padding: 18px; text-align: center; color: var(--dim); cursor: pointer; }
+  #drop.over { border-color: var(--acc); color: var(--text); }
+  #fwinfo { margin-top: 10px; display: none; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; }
+  .kv div:nth-child(odd) { color: var(--dim); }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
+  ol.steps { list-style: none; padding: 0; margin: 12px 0 0; }
+  ol.steps li { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+  ol.steps li:first-child { border-top: 0; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line); flex: none; }
+  li.run .dot { background: var(--acc); box-shadow: 0 0 0 3px #3fb6ff33; }
+  li.done .dot { background: var(--ok); }
+  li.fail .dot { background: var(--bad); }
+  li.skip { color: var(--dim); }
+  .steps .lbl { flex: 1; }
+  .steps .pct { color: var(--dim); font-variant-numeric: tabular-nums; min-width: 4ch; text-align: right; }
+  .bar { height: 8px; background: var(--card2); border-radius: 4px; overflow: hidden; margin-top: 12px; }
+  .bar > div { height: 100%; width: 0; background: var(--acc); transition: width .15s; }
+  #status { margin-top: 10px; min-height: 1.4em; }
+  #status.ok { color: var(--ok); } #status.bad { color: var(--bad); } #status.warn { color: var(--warn); }
+  details { margin-top: 10px; color: var(--dim); }
+  details label { display: inline-flex; gap: 6px; align-items: center; margin-right: 14px; color: var(--text); }
+  #log { background: #0b0d11; border: 1px solid var(--line); border-radius: 8px; padding: 10px; max-height: 220px; overflow: auto;
+         white-space: pre-wrap; margin: 8px 0 0; color: var(--dim); }
+  #bootpick { display: none; margin-top: 12px; padding: 12px; border: 1px solid var(--warn); border-radius: 8px; }
+  .note { color: var(--dim); font-size: 13px; }
+  a { color: var(--acc); }
+</style>
+</head>
+<body>
+<main>
+  <h1>D-FACE Firmware Updater</h1>
+  <p class="sub">Installs a firmware release over USB-C. Works for updates and for a new board that only has the bootloader.</p>
+
+  <div id="nobrowser" class="card" style="display:none;border-color:var(--bad)">
+    This browser has no Web Serial API. Please open this page in <b>Chrome</b> or <b>Edge</b> on a desktop computer.
+  </div>
+
+  <section class="card">
+    <h2><span class="num">1</span>Firmware</h2>
+    <div id="drop">Drop a <span class="mono">.aifw</span> file here, or click to choose one</div>
+    <input id="file" type="file" accept=".aifw" hidden>
+    <div id="fwinfo" class="kv"></div>
+  </section>
+
+  <section class="card">
+    <h2><span class="num">2</span>Install</h2>
+    <p class="note" style="margin-top:0">Connect the interface to this computer with USB-C. Audio stops during the update
+      (one to two minutes). Don't unplug it while it runs; if something goes wrong, just run the update again.</p>
+    <div class="row">
+      <button id="btnInstall" class="primary" disabled>Install firmware</button>
+      <span id="devinfo" class="note"></span>
+    </div>
+    <div id="bootpick">
+      The interface restarted into update mode (display: <i>Firmware update</i>). The browser needs your permission
+      once for this mode: click below and pick <b>AudioIF Bootloader</b>.
+      <div class="row" style="margin-top:10px"><button id="btnBoot" class="primary">Select the bootloader</button></div>
+    </div>
+    <ol class="steps" id="steps"></ol>
+    <div class="bar"><div id="bar"></div></div>
+    <div id="status"></div>
+    <details>
+      <summary>Advanced</summary>
+      <div style="margin-top:8px">
+        <label><input type="checkbox" id="opt_rp" checked> RP2354</label>
+        <label><input type="checkbox" id="opt_v5f" checked> V5F</label>
+        <label><input type="checkbox" id="opt_v3f" checked> V3F</label>
+      </div>
+      <p class="note">Leave all three on unless you know the images are compatible. Without V3F the app is not
+        invalidated first, so an interrupted V5F/RP write can leave a board that starts without USB - then hold the
+        encoder button while powering up to get back into update mode.</p>
+      <div id="log" class="mono"></div>
+    </details>
+  </section>
+
+  <p class="note">Settings stored in the interface (inputs, EQ, presets, LEDs) are kept. A board that was never flashed
+    needs the bootloader first: see INSTALL.md (USB-UART on header H3).</p>
+</main>
+
+<script>
+"use strict";
+const VID = 0x1209, PID_BOOTS = [0xA419, 0xB007], PID_APPS = [0xA417, 0xA418];   // B007 = bootloaders before 2026-11-29
+const ST = { 0: "ok", 1: "unknown command", 2: "bad address/length", 3: "flash error", 4: "verify error", 5: "RP2354 error" };
+const CHUNK = 4096;
+const $ = id => document.getElementById(id);
+let bundle = null;          // { hdr, images: {name: Uint8Array}, fileName }
+let busy = false;
+
+/* ---------------- helpers ---------------- */
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(d) { let c = 0xFFFFFFFF; for (let i = 0; i < d.length; i++) c = CRC_T[(c ^ d[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+const hex = (v, n = 8) => "0x" + (v >>> 0).toString(16).toUpperCase().padStart(n, "0");
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function u32(v) { return [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255]; }
+function rd32(b, o) { return (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0; }
+function log(s) { const l = $("log"); l.textContent += s + "\n"; l.scrollTop = l.scrollHeight; console.log(s); }
+function status(s, cls = "") { $("status").textContent = s; $("status").className = cls; }
+function pad256(d) { const n = (d.length + 255) & ~255; if (n === d.length) return d; const o = new Uint8Array(n).fill(0xFF); o.set(d); return o; }
+
+/* ---------------- bundle ---------------- */
+function parseBundle(buf, fileName) {
+  const b = new Uint8Array(buf);
+  if (b.length < 8 || String.fromCharCode(...b.slice(0, 4)) !== "AIFW") throw new Error("not a firmware bundle (.aifw)");
+  const hlen = rd32(b, 4);
+  const hdr = JSON.parse(new TextDecoder().decode(b.slice(8, 8 + hlen)));
+  if (hdr.format !== 1 || hdr.product !== "aif-big") throw new Error(`unsupported bundle (format ${hdr.format}, product ${hdr.product})`);
+  const images = {};
+  for (const e of hdr.images) {
+    const d = b.slice(e.offset, e.offset + e.size);
+    if (d.length !== e.size || crc32(d) !== e.crc32) throw new Error(`image ${e.name} is damaged (CRC mismatch) - download it again`);
+    images[e.name] = d;
+  }
+  return { hdr, images, fileName };
+}
+
+function showBundle() {
+  const i = $("fwinfo");
+  if (!bundle) { i.style.display = "none"; $("btnInstall").disabled = true; return; }
+  const h = bundle.hdr, kb = n => (n / 1024).toFixed(1) + " KB";
+  const names = { rp: "RP2354", v5f: "V5F", v3f: "V3F" };
+  i.innerHTML = "";
+  const add = (k, v) => { const a = document.createElement("div"), b = document.createElement("div"); a.textContent = k; b.textContent = v; i.append(a, b); };
+  add("Version", h.version);
+  add("Built", h.built.replace("T", " "));
+  add("File", bundle.fileName);
+  add("Images", h.images.map(e => `${names[e.name] || e.name} ${kb(e.size)}`).join(" · "));
+  i.style.display = "grid";
+  for (const k of ["rp", "v5f", "v3f"]) { const c = $("opt_" + k); c.disabled = !bundle.images[k]; c.checked = !!bundle.images[k]; }
+  $("btnInstall").disabled = !("serial" in navigator);
+  $("drop").textContent = "Firmware " + h.version + " loaded - drop or click to choose another file";
+}
+
+async function loadFile(f) {
+  try { bundle = parseBundle(await f.arrayBuffer(), f.name); status(""); }
+  catch (e) { bundle = null; status(f.name + ": " + e.message, "bad"); }
+  showBundle();
+}
+
+async function loadUrl(url, quiet) {
+  try {
+    const r = await fetch(url, { cache: "no-cache" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    bundle = parseBundle(await r.arrayBuffer(), url.split("/").pop());
+    showBundle();
+  } catch (e) { if (!quiet) status("Could not load " + url + ": " + e.message, "bad"); }
+}
+
+/* ---------------- serial link to the bootloader ---------------- */
+class BootLink {
+  constructor(port) { this.port = port; this.buf = new Uint8Array(0); this.wake = null; this.err = null; }
+
+  async open() {
+    for (let i = 0; ; i++) {                       // Windows lists the port before usbser is ready (up to ~30 s)
+      try { await this.port.open({ baudRate: 115200, bufferSize: 16384 }); break; }
+      catch (e) { if (e.name === "InvalidStateError") break; if (i >= 120) throw e; await sleep(250); }
+    }
+    try { await this.port.setSignals({ dataTerminalReady: true, requestToSend: true }); } catch (e) {}
+    this.writer = this.port.writable.getWriter();
+    this.reader = this.port.readable.getReader();
+    this.loop = this.readLoop();
+  }
+
+  async readLoop() {
+    try {
+      for (;;) {
+        const { value, done } = await this.reader.read();
+        if (done) break;
+        if (value && value.length) { const n = new Uint8Array(this.buf.length + value.length); n.set(this.buf); n.set(value, this.buf.length); this.buf = n; }
+        this.notify();
+      }
+    } catch (e) { this.err = e; }
+    this.closed = true; this.notify();
+  }
+  notify() { const w = this.wake; this.wake = null; if (w) w(); }
+
+  async read(n, ms) {
+    const end = performance.now() + ms;
+    while (this.buf.length < n) {
+      if (this.err || this.closed) throw new Error("the USB connection was lost" + (this.err ? " (" + this.err.message + ")" : ""));
+      const left = end - performance.now();
+      if (left <= 0) throw new Error("no reply from the bootloader (timeout)");
+      await new Promise(r => { this.wake = r; setTimeout(r, Math.min(left, 200)); });
+    }
+    const out = this.buf.slice(0, n); this.buf = this.buf.slice(n); return out;
+  }
+
+  async cmd(cmd, payload = new Uint8Array(0), ms = 10000) {
+    this.buf = new Uint8Array(0);                  // drop stale/duplicated replies of earlier commands
+    const f = new Uint8Array(8 + payload.length);
+    f.set([0x55, 0x50, cmd, 0, ...u32(payload.length)]); f.set(payload, 8);
+    await this.writer.write(f);
+    for (let i = 0; i < 4; i++) {                  // skip replies that belong to another command
+      const h = await this.read(8, ms);
+      if (h[0] !== 0x75 || h[1] !== 0x70) throw new Error(`command ${hex(cmd, 2)}: bad reply`);
+      const n = rd32(h, 4), data = n ? await this.read(n, ms) : new Uint8Array(0);
+      if (h[2] !== cmd) continue;
+      if (h[3] !== 0) throw new Error(`command ${hex(cmd, 2)}: ${ST[h[3]] || "status " + h[3]}`);
+      return data;
+    }
+    throw new Error(`command ${hex(cmd, 2)}: no matching reply`);
+  }
+
+  async close() {
+    try { await this.reader.cancel(); } catch (e) {}
+    try { await this.loop; } catch (e) {}
+    try { this.reader.releaseLock(); } catch (e) {}
+    try { this.writer.releaseLock(); } catch (e) {}
+    try { await this.port.close(); } catch (e) {}
+  }
+}
+
+const be = (...ws) => new Uint8Array(ws.flatMap(u32));
+const cat = (a, b) => { const o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
+
+/* ---------------- finding the device ---------------- */
+const isApp = p => { const i = p.getInfo(); return i.usbVendorId === VID && PID_APPS.includes(i.usbProductId); };
+const isBoot = p => { const i = p.getInfo(); return i.usbVendorId === VID && PID_BOOTS.includes(i.usbProductId); };
+async function granted(pred) { return (await navigator.serial.getPorts()).find(pred) || null; }
+
+async function appToBoot(port) {
+  status("Restarting the interface into update mode ...");
+  log("app console found - sending @boot");
+  try {
+    await port.open({ baudRate: 115200 });
+    await port.setSignals({ dataTerminalReady: true, requestToSend: true });
+    const w = port.writable.getWriter();
+    await w.write(new TextEncoder().encode("\n@boot\n"));
+    await sleep(400);
+    w.releaseLock();
+  } catch (e) { log("(app port: " + e.message + ")"); }
+  try { await port.close(); } catch (e) {}
+}
+
+function askForBoot() {                            // a new USB device needs one more user click to be granted
+  return new Promise((resolve, reject) => {
+    $("bootpick").style.display = "block";
+    $("btnBoot").onclick = async () => {
+      try { const p = await navigator.serial.requestPort({ filters: PID_BOOTS.map(id => ({ usbVendorId: VID, usbProductId: id })) }); $("bootpick").style.display = "none"; resolve(p); }
+      catch (e) { if (e.name !== "NotFoundError") reject(e); }
+    };
+  });
+}
+
+async function waitForBoot(ms) {
+  const end = performance.now() + ms;
+  while (performance.now() < end) { const p = await granted(isBoot); if (p) return p; await sleep(250); }
+  return null;
+}
+
+async function getBootPort() {
+  let p = await granted(isBoot);
+  if (p) return p;
+  let app = await granted(isApp);
+  if (!app) {
+    p = await navigator.serial.requestPort({ filters: [...PID_APPS.map(id => ({ usbVendorId: VID, usbProductId: id })), ...PID_BOOTS.map(id => ({ usbVendorId: VID, usbProductId: id }))] });
+    if (isBoot(p)) return p;
+    app = p;
+  }
+  await appToBoot(app);
+  status("Waiting for the bootloader ...");
+  p = await waitForBoot(6000);                     // already granted from an earlier update: no click needed
+  if (p) return p;
+  status("One more click needed: select the bootloader", "warn");
+  return await askForBoot();
+}
+
+/* ---------------- install ---------------- */
+const NAMES = { inval: "Prepare (mark the old firmware invalid)", rp: "RP2354 (DSP)", v5f: "V5F (USB / network core)", v3f: "V3F (main core)", reset: "Restart" };
+
+function drawSteps(plan) {
+  $("steps").innerHTML = plan.map(s => `<li id="st_${s}"><span class="dot"></span><span class="lbl">${NAMES[s]}</span><span class="pct"></span></li>`).join("");
+}
+function stepState(s, cls, pct) {
+  const li = $("st_" + s); if (!li) return;
+  li.className = cls; li.querySelector(".pct").textContent = pct == null ? "" : pct + "%";
+}
+
+async function install() {
+  if (!bundle || busy) return;
+  const sel = ["rp", "v5f", "v3f"].filter(k => bundle.images[k] && $("opt_" + k).checked);
+  if (!sel.length) { status("Nothing selected", "warn"); return; }
+  const plan = [...(sel.includes("v3f") ? ["inval"] : []), ...sel, "reset"];
+  // rough time weights (RP flashes over SWD: ~1 s per KB, measured 31.7 s for 32 KB; the MCU cores are fast)
+  const weight = s => s === "rp" ? bundle.images.rp.length / 1024 * 1.0 : s === "inval" || s === "reset" ? 0.5 : bundle.images[s].length / 1024 * 0.03 + 0.5;
+  const total = plan.reduce((a, s) => a + weight(s), 0);
+  let doneW = 0;
+  const overall = frac => $("bar").style.width = Math.min(100, (doneW + frac) / total * 100).toFixed(1) + "%";
+
+  busy = true; $("btnInstall").disabled = true; $("bar").style.width = "0"; $("log").textContent = "";
+  drawSteps(plan);
+  let link = null, cur = null;
+  try {
+    const port = await getBootPort();
+    link = new BootLink(port);
+    status("Connecting to the bootloader ...");
+    await link.open();
+    const h = await link.cmd(0x01);
+    if (new TextDecoder().decode(h.slice(0, 8)) !== "AIFBOOT1") throw new Error("unexpected bootloader reply");
+    const page = rd32(h, 8), lay = { v3f: [rd32(h, 12), rd32(h, 16)], v5f: [rd32(h, 20), rd32(h, 24)] };
+    log(`bootloader: page ${page} B, V3F ${hex(lay.v3f[0], 5)}/${lay.v3f[1] >> 10} KB, V5F ${hex(lay.v5f[0], 5)}/${lay.v5f[1] >> 10} KB`);
+    $("devinfo").textContent = "Bootloader connected";
+    for (const k of ["v3f", "v5f"]) {
+      const want = bundle.hdr.layout[k];
+      if (sel.includes(k) && (want[0] !== lay[k][0] || want[1] !== lay[k][1]))
+        throw new Error(`this firmware needs a newer bootloader (${k.toUpperCase()} at ${hex(want[0], 5)}, the board has ${hex(lay[k][0], 5)}). ` +
+                        "Update the bootloader first (tools/bootflash.py), then run this again.");
+      if (sel.includes(k) && bundle.images[k].length > lay[k][1]) throw new Error(`${k.toUpperCase()} image too large for the flash area`);
+    }
+
+    for (const s of plan) {
+      cur = s; stepState(s, "run", s === "inval" || s === "reset" ? null : 0);
+      const t0 = performance.now();
+      if (s === "inval") {
+        status("Preparing ...");
+        await link.cmd(0x02, be(lay.v3f[0], page), 30000);
+      } else if (s === "rp") {
+        const img = pad256(bundle.images.rp);
+        status("Writing the RP2354 (the slow part, about " + Math.round(weight("rp")) + " s) ...");
+        log(`RP2354: ${img.length} B over SWD`);
+        await link.cmd(0x10, be(img.length), 60000);
+        try {
+          for (let o = 0; o < img.length; o += CHUNK) {
+            await link.cmd(0x11, cat(be(o), img.slice(o, o + CHUNK)), 20000);
+            const f = Math.min(o + CHUNK, img.length) / img.length;
+            stepState(s, "run", Math.round(f * 100)); overall(f * weight(s));
+          }
+          status("Verifying the RP2354 ...");
+          const crc = rd32(await link.cmd(0x12, be(img.length), 30000), 0), want = crc32(img);
+          log(`  crc ${hex(crc)} (want ${hex(want)})`);
+          if (crc !== want) throw new Error("RP2354: verify failed (CRC mismatch)");
+        } finally { await link.cmd(0x13, undefined, 10000).catch(e => log("RPEND: " + e.message)); }
+      } else if (s === "v5f" || s === "v3f") {
+        const [addr] = lay[s], img = pad256(bundle.images[s]);
+        const erase = Math.ceil(img.length / page) * page;
+        status(`Writing ${s.toUpperCase()} ...`);
+        log(`${s.toUpperCase()}: ${img.length} B -> ${hex(addr, 5)}, erase ${erase >> 10} KB`);
+        await link.cmd(0x02, be(addr, erase), 30000);
+        const offs = []; for (let o = 0; o < img.length; o += CHUNK) offs.push(o);
+        const order = [...offs.slice(1), offs[0]];   // first chunk last: the app only becomes valid at the very end
+        for (let i = 0; i < order.length; i++) {
+          const o = order[i];
+          await link.cmd(0x03, cat(be(addr + o), img.slice(o, o + CHUNK)), 10000);
+          const f = (i + 1) / order.length;
+          stepState(s, "run", Math.round(f * 100)); overall(f * weight(s));
+        }
+        const crc = rd32(await link.cmd(0x04, be(addr, img.length), 30000), 0), want = crc32(img);
+        log(`  crc ${hex(crc)} (want ${hex(want)})`);
+        if (crc !== want) throw new Error(`${s.toUpperCase()}: verify failed (CRC mismatch)`);
+      } else if (s === "reset") {
+        status("Restarting ...");
+        await link.cmd(0x05, undefined, 3000).catch(() => {});   // the device may drop off USB before the reply
+      }
+      log(`${NAMES[s]}: ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+      stepState(s, "done", s === "inval" || s === "reset" ? null : 100);
+      doneW += weight(s); overall(0);
+      cur = null;
+    }
+    status(`Done - firmware ${bundle.hdr.version} is installed. The interface restarts by itself.`, "ok");
+    $("devinfo").textContent = "";
+  } catch (e) {
+    if (cur) stepState(cur, "fail", null);
+    log("ERROR: " + e.message);
+    if (e.name === "NotFoundError") status("No device selected.", "warn");
+    else status("Update failed: " + e.message + " - the board stays in update mode; you can simply run it again.", "bad");
+  } finally {
+    if (link) await link.close();
+    busy = false; $("btnInstall").disabled = !bundle;
+    $("bootpick").style.display = "none";
+  }
+}
+
+/* ---------------- wiring ---------------- */
+if (!("serial" in navigator)) $("nobrowser").style.display = "block";
+const drop = $("drop");
+drop.onclick = () => $("file").click();
+$("file").onchange = e => { if (e.target.files[0]) loadFile(e.target.files[0]); e.target.value = ""; };
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]); };
+$("btnInstall").onclick = install;
+window.addEventListener("beforeunload", e => { if (busy) { e.preventDefault(); e.returnValue = ""; } });
+{
+  const q = new URLSearchParams(location.search).get("fw");
+  if (q) loadUrl(q, false);
+  else if (location.protocol.startsWith("http")) loadUrl("firmware/latest.aifw", true);   // hosted: newest release next to the page
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,52 @@
+; adc_i2s - I2S master receiver for the PCM5140-Q1 (2 channels, 32-bit slots, 64 BCLK per frame).
+;
+; Pins: side-set base = GPIO13 (BCLK_ADC), base+1 = GPIO14 (FSYNC/LRCK_ADC), IN = GPIO15 (SDOUT_ADC).
+; Standard I2S: LRCK low = left (ADC ch1), changes with BCLK falling one bit before the MSB.
+; The ADC drives SDOUT on BCLK falling, the RP samples on BCLK rising.
+; 2 instructions per bit, clkdiv 48 at 294.912 MHz -> BCLK 3.072 MHz = 64 fS at 48 kHz (24 at 96 kHz).
+; Bit b of the frame (0..63, b0 = left MSB): LRCK = 0 for b = 63 and 0..30, 1 for b = 31..62.
+; Autopush 32: word 0 = left (b0..b31), word 1 = right (b32..b63).
+
+.program adc_i2s
+.side_set 2                         ; bit0 = BCLK, bit1 = LRCK
+
+.wrap_target
+public start:
+    set x, 29           side 0b00   ; fall b0
+lpl:
+    in pins, 1          side 0b01   ; rise b0..b29
+    jmp x-- lpl         side 0b00   ; fall b1..b30
+    in pins, 1          side 0b01   ; rise b30
+    set x, 29           side 0b10   ; fall b31: LRCK high
+lpr:
+    in pins, 1          side 0b11   ; rise b31..b60
+    jmp x-- lpr         side 0b10   ; fall b32..b61
+    in pins, 1          side 0b11   ; rise b61
+    nop                 side 0b10   ; fall b62
+    in pins, 1          side 0b11   ; rise b62
+    nop                 side 0b00   ; fall b63: LRCK low
+    in pins, 1          side 0b01   ; rise b63
+.wrap
+
+% c-sdk {
+static inline void adc_i2s_program_init(PIO pio, uint sm, uint offset, uint bclk_pin, uint data_pin, float clkdiv)
+{
+    pio_gpio_init(pio, bclk_pin);
+    pio_gpio_init(pio, bclk_pin + 1);
+    pio_gpio_init(pio, data_pin);
+    gpio_set_pulls(data_pin, false, true);
+
+    pio_sm_config c = adc_i2s_program_get_default_config(offset);
+    sm_config_set_sideset_pins(&c, bclk_pin);
+    sm_config_set_in_pins(&c, data_pin);
+    sm_config_set_in_shift(&c, false, true, 32);    /* MSB first, autopush */
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_RX);
+    sm_config_set_clkdiv(&c, clkdiv);
+    pio_sm_init(pio, sm, offset, &c);
+
+    uint32_t outs = 3u << bclk_pin;
+    pio_sm_set_pins_with_mask(pio, sm, 0, outs);
+    pio_sm_set_pindirs_with_mask(pio, sm, outs, outs | (1u << data_pin));
+    pio_sm_exec(pio, sm, pio_encode_jmp(offset + adc_i2s_offset_start));
+}
+%}
