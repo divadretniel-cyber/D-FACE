@@ -3,10 +3,14 @@ Silences one DAC channel at a time (RP variable g_dac_chmask, written over SWD v
 then reads the DAC zero flags (reg 69 = ZERO8..1) through the I2C mailbox. Correct TDM decoding means
 exactly bit n-1 is set when only channel n is silent.
 
-Usage: python tools/dacmap.py [--port COM14]
+Usage: python tools/dacmap.py [--port auto|COMx]
 """
 import argparse, os, re, subprocess, time
 import serial
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import aifport
+
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NM = os.path.expanduser('~/.pico-sdk/toolchain/15_2_Rel1/bin/arm-none-eabi-nm')
@@ -21,8 +25,9 @@ for line in subprocess.run([NM, os.path.join(ROOT, 'RP2350', 'build', 'RP2350.el
 MASK, REQ = syms['g_dac_chmask'], syms['g_i2c_req']
 
 ap = argparse.ArgumentParser()
-ap.add_argument('--port', default='COM14')
+ap.add_argument('--port', default='auto', help='console port; default auto = the USB console (1209:A417/A418)')
 a = ap.parse_args()
+a.port = aifport.resolve(a.port)
 
 RE_W = re.compile(r'W 0x[0-9A-F]{8} = 0x[0-9A-F]{8} -> rc (-?\d+)')
 RE_I = re.compile(r'I2C> ([0-9A-F]{8}) ([0-9A-F]{8}) rc=(-?[0-9]+)')

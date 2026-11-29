@@ -1,6 +1,7 @@
 /*
  * RP2354 firmware - final board "Audio Interface BIG".
- * Stage 1: clocks (Si5351 -> XOSC -> 294.912 MHz) and the control UART to the MCU.
+ * Clocks (Si5351 -> XOSC -> 294.912 MHz), DAC (PCM3168A) / ADC (PCM5140) / 4 x AES3 out, TDM link to the
+ * CH32H417, DSP (filters, EQ, monitor); control and status over the UART to the MCU until the link starts.
  *
  * GPIO map:
  *   0-3 AES1-4 DI, 7 RESET_DAC, 8 DIN2_DAC, 9 DIN1_DAC, 10 BCK_DAC, 11 LRCK_DAC,
@@ -165,9 +166,9 @@ int main(void)
 
     stdio_init_all();
     stage();                                   /* 6: stdio */
-    busy_wait_us(5000);                        /* not sleep_ms: see the alarm-IRQ TODO */
+    busy_wait_us(5000);                        /* not sleep_ms: it hangs, its timer alarm IRQ never fires (open TODO) */
 
-    printf("\n\n=== RP2354 Audio Interface BIG - stage 1 (clocks + control UART) ===\n");
+    printf("\n\n=== RP2354 D-FACE (Audio Interface BIG) ===\n");
     printf("Si5351      : %s (rc %d, status 0x%02X)\n", si_rc == 0 ? "OK, CLK0 12.288 MHz" : "FAILED", si_rc, si_status);
     printf("XOSC        : %s\n", xo_ok ? "stable on CLK0" : "NOT running - still on ROSC, UART baud is off");
     printf("clk_sys     : %lu kHz (measured)\n", (unsigned long)frequency_count_khz(CLOCKS_FC0_SRC_VALUE_CLK_SYS));

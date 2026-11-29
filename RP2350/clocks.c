@@ -1,5 +1,5 @@
 /*
- * clocks.c - RP2354 clock bring-up for the final board.
+ * clocks.c - RP2354 clock setup (Si5351 12.288 MHz on XIN -> 294.912 MHz clk_sys).
  *
  * XIN is driven by Si5351 CLK0, which is OFF after power-up. So:
  *   1. clocks_early_rosc(): run everything from the ring oscillator, start the

@@ -1,5 +1,5 @@
 /*
- * dac.c - PCM3168A DAC bring-up (final board): TDM8 on DIN1 from PIO0 + I2C setup.
+ * dac.c - PCM3168A DAC: TDM8 on DIN1 from PIO0 (DIN1+DIN2 at 96 kHz) + I2C setup.
  *
  * Pins: GPIO7 RESET_DAC, GPIO8 DIN2 (unused in single-rate TDM, held low), GPIO9 DIN1,
  *       GPIO10 BCK, GPIO11 LRCK. SCKI 12.288 MHz comes straight from the Si5351.

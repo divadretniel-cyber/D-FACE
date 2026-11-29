@@ -52,7 +52,7 @@ The display now shows **Firmware update – No valid app**. That is expected: th
    - a new board appears as **AudioIF Bootloader**,
    - a running interface appears as **D-FACE**. The page restarts it into update mode. The first time, the
      browser asks once more: click **Select the bootloader** and pick **AudioIF Bootloader**.
-5. Wait for **Done** (one to two minutes; the RP2354 is the slow part). The interface restarts by itself.
+5. Wait for **Done** (usually under 30 seconds). The interface restarts by itself.
 
 If an update is interrupted (cable pulled, PC asleep), the board stays in update mode – run the update again.
 

@@ -1,8 +1,10 @@
-"""Flash the RP2354 through the CH32H417 bring-up console (SWD from PD0/PD1).
-Usage: python tools/rpflash.py [--port COM14] RP2350/build/RP2350.bin"""
+"""Flash the RP2354 through the CH32H417's UART console (SWD from PD0/PD1), ~4 s.
+Needs the serial console on header H3 (USB-UART adapter, 115200) - the binary upload does not work over the
+USB console. Over USB-C use: python tools/usbflash.py rp  (through the bootloader, a few seconds).
+Usage: python tools/rpflash.py --port COMx RP2350/build/RP2350.bin"""
 import argparse, struct, sys, time, zlib, serial
 ap = argparse.ArgumentParser()
-ap.add_argument('--port', default='COM14')
+ap.add_argument('--port', required=True, help='UART console on H3, e.g. COM5')
 ap.add_argument('--baud', type=int, default=115200)
 ap.add_argument('image')
 a = ap.parse_args()

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Command-line build for the V3F core project, mirroring the flags MRS2 / the
+# Command-line build for the V3F core project, mirroring the flags MounRiver Studio / the
 # wch-vscode extension would use (RISC-V Embedded GCC15, riscv32-wch-elf-*).
 # Usage: run from Git Bash: ./build_v3f.sh
 set -e

@@ -3,6 +3,10 @@ Usage: python tools/daclevel.py -3        (default after boot: -12)
 """
 import argparse, os, re, subprocess, time
 import serial
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import aifport
+
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NM = os.path.expanduser('~/.pico-sdk/toolchain/15_2_Rel1/bin/arm-none-eabi-nm')
@@ -15,8 +19,9 @@ for line in subprocess.run([NM, os.path.join(ROOT, 'RP2350', 'build', 'RP2350.el
 
 ap = argparse.ArgumentParser()
 ap.add_argument('dbfs', type=float)
-ap.add_argument('--port', default='COM14')
+ap.add_argument('--port', default='auto', help='console port; default auto = the USB console (1209:A417/A418)')
 a = ap.parse_args()
+a.port = aifport.resolve(a.port)
 if a.dbfs > 0:
     raise SystemExit('level must be <= 0 dBFS')
 amp = min(0x7FFFFF, int(round(0x7FFFFF * 10 ** (a.dbfs / 20))))

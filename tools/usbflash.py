@@ -14,7 +14,7 @@ Usage:
   python tools/usbflash.py info
 Bundle install order: the V3F app is invalidated first (its first page erased), then RP, V5F and
 V3F are written - an interruption anywhere leaves the board in the bootloader ("No valid app").
-Options: --console COM14  send 'B' on the MCU console first if the bootloader is not present
+Options: --console COMx   console port to send 'B' on (default: found automatically, 1209:A417/A418)
          --no-reset       stay in the bootloader afterwards
 """
 import argparse, os, struct, sys, time, zlib
@@ -157,7 +157,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('what', choices=['all', 'v3f', 'v5f', 'rp', 'bundle', 'info'])
     ap.add_argument('file', nargs='?')
-    ap.add_argument('--console', help='MCU console port, used to send B if needed (e.g. COM14)')
+    ap.add_argument('--console', help='MCU console port to send B on (default: the USB console, found automatically)')
     ap.add_argument('--no-reset', action='store_true')
     a = ap.parse_args()
 

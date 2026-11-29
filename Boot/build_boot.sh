@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Command-line build for the USB bootloader (V3F core, flash 0x0-0x7FFF), derived from V3F/build_v3f.sh.
-# Original header of build_v3f.sh: Command-line build for the V3F core project, mirroring the flags MRS2 / the
+# Original header of build_v3f.sh: Command-line build for the V3F core project, mirroring the flags MounRiver Studio / the
 # wch-vscode extension would use (RISC-V Embedded GCC15, riscv32-wch-elf-*).
 # Usage: run from Git Bash: ./build_v3f.sh
 set -e

@@ -82,7 +82,7 @@
   <section class="card">
     <h2><span class="num">2</span>Install</h2>
     <p class="note" style="margin-top:0">Connect the interface to this computer with USB-C. Audio stops during the update
-      (one to two minutes). Don't unplug it while it runs; if something goes wrong, just run the update again.</p>
+      (usually under 30 seconds). Don't unplug it while it runs; if something goes wrong, just run the update again.</p>
     <div class="row">
       <button id="btnInstall" class="primary" disabled>Install firmware</button>
       <span id="devinfo" class="note"></span>
@@ -316,8 +316,9 @@ async function install() {
   const sel = ["rp", "v5f", "v3f"].filter(k => bundle.images[k] && $("opt_" + k).checked);
   if (!sel.length) { status("Nothing selected", "warn"); return; }
   const plan = [...(sel.includes("v3f") ? ["inval"] : []), ...sel, "reset"];
-  // rough time weights (RP flashes over SWD: ~1 s per KB, measured 31.7 s for 32 KB; the MCU cores are fast)
-  const weight = s => s === "rp" ? bundle.images.rp.length / 1024 * 1.0 : s === "inval" || s === "reset" ? 0.5 : bundle.images[s].length / 1024 * 0.03 + 0.5;
+  // rough time weights for the progress bar (measured 2026-11-29, bootloader 1.1: RP2354 54 KB in 2.7 s, V5F 93 KB
+  // in 1.0 s, V3F 118 KB in 1.2 s; bootloader 1.0 flashed the RP at ~1 s per KB - the bar then just moves slower)
+  const weight = s => s === "rp" ? bundle.images.rp.length / 1024 * 0.05 : s === "inval" || s === "reset" ? 0.5 : bundle.images[s].length / 1024 * 0.03 + 0.5;
   const total = plan.reduce((a, s) => a + weight(s), 0);
   let doneW = 0;
   const overall = frac => $("bar").style.width = Math.min(100, (doneW + frac) / total * 100).toFixed(1) + "%";
@@ -351,7 +352,7 @@ async function install() {
         await link.cmd(0x02, be(lay.v3f[0], page), 30000);
       } else if (s === "rp") {
         const img = pad256(bundle.images.rp);
-        status("Writing the RP2354 (the slow part, about " + Math.round(weight("rp")) + " s) ...");
+        status("Writing the RP2354 ...");
         log(`RP2354: ${img.length} B over SWD`);
         await link.cmd(0x10, be(img.length), 60000);
         try {

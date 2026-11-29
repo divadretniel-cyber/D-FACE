@@ -1,5 +1,5 @@
 /*
- * adc.c - PCM5140-Q1 bring-up (final board, input board): I2S capture on pio1 + level meter.
+ * adc.c - PCM5140-Q1 (input board): I2S capture on pio1 + level meter.
  *
  * Pins: GPIO12 SHDNZ, GPIO13 BCLK, GPIO14 FSYNC (LRCK), GPIO15 SDOUT. No MCLK: the ADC runs
  * from BCLK in target (slave) mode with auto clock configuration.

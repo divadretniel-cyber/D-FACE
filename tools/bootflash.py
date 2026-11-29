@@ -2,15 +2,20 @@
 (command 'X'), without the WCH-Link SWD wires. The application receives and CRC-checks the whole
 image before it erases anything.
 
-Usage: python tools/bootflash.py [--port COM14] [Boot/obj/AIF_Boot.bin]
+Usage: python tools/bootflash.py [--port auto|COMx] [Boot/obj/AIF_Boot.bin]   (auto = the USB console)
 """
 import argparse, os, struct, sys, time, zlib, serial
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import aifport
+
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ap = argparse.ArgumentParser()
-ap.add_argument('--port', default='COM14')
+ap.add_argument('--port', default='auto', help='console port; default auto = the USB console (1209:A417/A418)')
 ap.add_argument('image', nargs='?', default=os.path.join(ROOT, 'Boot', 'obj', 'AIF_Boot.bin'))
 a = ap.parse_args()
+a.port = aifport.resolve(a.port)
 img = open(a.image, 'rb').read()
 crc = zlib.crc32(img) & 0xFFFFFFFF
 print(f'{a.image}: {len(img)} bytes, crc32 0x{crc:08X}')

@@ -2,7 +2,7 @@
 #define FRONT_H
 #include <stdint.h>
 
-/* Front panel + input board peripherals driven by the MCU (bring-up):
+/* Front panel + input board peripherals driven by the MCU:
  *   WS2812 (XL-1010) chains A/B/C on PC6/PC7/PC8 = TIM3_CH1..3 (AF2), DMA2 ch1..3, 36 LEDs each
  *   ST7789V2 1.69" 240x280 on SPI1: SCK PA5, MOSI PA7 (AF5), CS PA4, DC PA6, RES PA3
  *   NJW1195A volume/selector (differential mode): LATCH PB12, CLOCK PB13, DATA PB15 (bit-banged) */

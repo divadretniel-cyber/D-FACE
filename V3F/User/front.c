@@ -1,5 +1,5 @@
 /*
- * front.c - bring-up drivers for the front panel and the input board (see front.h).
+ * front.c - drivers for the front panel and the input board (see front.h).
  */
 #include <string.h>
 #include "debug.h"

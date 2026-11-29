@@ -2,7 +2,7 @@
 #define ETH_H
 /*
  * eth.h - Ethernet MAC + integrated 10/100 PHY of the CH32H417, polled, with the IEEE 1588
- * hardware clock (V5F). Replaces the WCH MAC_RAW example driver used on the dev board.
+ * hardware clock (V5F). Written from scratch; the PHY link handling follows WCH's MAC_RAW example.
  *
  * Enhanced (32-byte) DMA descriptors: with the PTP block enabled the MAC writes RX/TX
  * timestamps into descriptor words 6/7 (RM 31.5.2/31.5.3: "When IEEE 1588 functionality is

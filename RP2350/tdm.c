@@ -1,9 +1,10 @@
 /*
- * tdm.c - TDM8 link RP2354 (master) <-> CH32H417 SAI (slave), final board.
- * PIO0 SM0 runs tdm8 (tdm.pio). Two endless DMA channels:
- *   TX: g_tdm_tx[8] (ring, one frame) -> PIO TX FIFO   (data to the MCU)
- *   RX: PIO RX FIFO -> g_tdm_rx[TDM_RX_FRAMES*8] (ring)  (data from the MCU)
- * Bring-up test pattern on TX: slot s = 0x10ABCDE0 * ... see tdm_init().
+ * tdm.c - TDM8 link RP2354 (clock master) <-> CH32H417 (slave).
+ * PIO0 SM0 runs tdm8 (tdm.pio): BCK/FS for both directions. Two endless DMA channels:
+ *   TX: g_tdm_tx[8] (ring, one frame) -> PIO TX FIFO   (unused data pin, stays zero - see tdm_init())
+ *   RX: PIO RX FIFO -> g_tdm_rx[TDM_RX_FRAMES*8] (ring)  (data from the MCU: SAI Block B)
+ * RP -> MCU audio goes over spi_out (tdm.pio) to the MCU's SPI4 slave instead (SAI Block A sync mode gets no
+ * clock on this board). The link test ('L1' from the MCU, see below) sends a known pattern in every slot.
  */
 #include <stdio.h>
 #include <math.h>

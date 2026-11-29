@@ -115,7 +115,7 @@ static void print_help(void)
     printf("  t  send \"hello\\n\" to the RP control UART\r\n");
     printf("  w  SWD test: connect to the RP2354, halt core 0, read chip ID\r\n");
     printf("  q  reset the RP and count its start-up pulses on the IRQ line\r\n");
-    printf("  F  flash the RP2354 (binary upload, use tools/rpflash.py)\r\n");
+    printf("  F  flash the RP2354 (binary upload, tools/rpflash.py, UART console only)\r\n");
     printf("  L  WS2812 pattern: off/red/green/blue/white/rainbow/index (cycles)\r\n");
     printf("  D  display test pattern: red/green/blue/white/bars/geometry (cycles), U = back to the UI\r\n");
     printf("  O  display orientation test (cycles landscape/180/portrait/180 with the geometry pattern)\r\n");
@@ -326,7 +326,7 @@ static void rp_flash_upload(void)
 /* 'X': replace the USB bootloader (flash 0x0000-0x7FFF) with an image received over the
  * console - tools/bootflash.py. The whole image is received and CRC-checked in RAM before
  * anything is erased; the app runs from RAM, so writing the boot area is safe. A power loss
- * during the ~0.1 s erase/program window would need the WCH-Link to recover. */
+ * during the ~0.1 s erase/program window would need a recovery flash (USB-UART on H3, INSTALL.md). */
 static uint8_t s_bootimg[BOOT_SIZE] __attribute__((aligned(4)));
 
 static void boot_flash_upload(void)
@@ -367,7 +367,7 @@ static void boot_flash_upload(void)
     uint32_t fcrc = Crc32_Update(0, (const uint8_t *)BOOT_FLASH_ALIAS, len);
     printf("crc host 0x%08lX flash 0x%08lX\r\n", (unsigned long)crc, (unsigned long)fcrc);
     if (!bad && fcrc == crc) printf("BLFLASH OK %lu bytes\r\n", (unsigned long)len);
-    else printf("BLFLASH FAIL verify - reflash the bootloader with the WCH-Link before resetting!\r\n");
+    else printf("BLFLASH FAIL verify - do not reset: retry X; else reflash the bootloader over the H3 UART (INSTALL.md)\r\n");
 }
 
 /* ======================= web settings page protocol (tools/settings.html) =======================
@@ -873,7 +873,7 @@ int main(void)
     Board_RP_Run(1);
 
     printf("\r\n========================================\r\n");
-    printf(" Audio Interface BIG - V3F board bring-up\r\n");
+    printf(" D-FACE (Audio Interface BIG) - V3F\r\n");
     printf(" Firmware     : %s\r\n", FW_VERSION);
     printf(" SystemClk    : %lu Hz\r\n", (unsigned long)SystemClock);
     printf(" V3F core clk : %lu Hz\r\n", (unsigned long)SystemCoreClock);

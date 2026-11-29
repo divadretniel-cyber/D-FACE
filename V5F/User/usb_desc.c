@@ -2,7 +2,8 @@
  * usb_desc.c - descriptors of the composite device (see usb_desc.h).
  * The UAC2 part follows the dev-board descriptors that enumerated and streamed on Windows:
  * two clock-source
- * entities (Windows usbaudio2.sys wants separate ones for playback and capture), 48 kHz only.
+ * entities (Windows usbaudio2.sys wants separate ones for playback and capture). Sample rate 48 or 96 kHz,
+ * chosen by the host (clock-source RANGE/CUR requests in usb_dev.c).
  */
 #include "usb_desc.h"
 

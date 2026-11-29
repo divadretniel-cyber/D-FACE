@@ -1,11 +1,15 @@
 """Read/write registers of an I2C device on the RP2354 codec bus (default Si5351 at 0x60).
-Path: PC -> MCU console (COM14, command 'I') -> SWD -> RP RAM mailbox (g_i2c_req/g_i2c_res) -> RP I2C0.
+Path: PC -> MCU console (USB console or H3 UART, command 'I') -> SWD -> RP RAM mailbox (g_i2c_req/g_i2c_res) -> RP I2C0.
 
 Usage: python tools/si.py r <reg> [r <reg> ...] [w <reg> <val> ...]   (all hex)
        python tools/si.py --addr 44 r 01                                 other 7-bit address
 """
 import argparse, os, re, subprocess, time
 import serial
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import aifport
+
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NM = os.path.expanduser('~/.pico-sdk/toolchain/15_2_Rel1/bin/arm-none-eabi-nm')
@@ -20,10 +24,11 @@ for line in out.splitlines():
 REQ = syms['g_i2c_req']
 
 ap = argparse.ArgumentParser()
-ap.add_argument('--port', default='COM14')
+ap.add_argument('--port', default='auto', help='console port; default auto = the USB console (1209:A417/A418)')
 ap.add_argument('--addr', default='60')
 ap.add_argument('ops', nargs='+')
 a = ap.parse_args()
+a.port = aifport.resolve(a.port)
 dev = int(a.addr, 16)
 
 RE_I = re.compile(r'I2C> ([0-9A-F]{8}) ([0-9A-F]{8}) rc=(-?[0-9]+)')
