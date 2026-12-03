@@ -16,9 +16,10 @@ and a **Raspberry Pi RP2354** that handles the audio I/O and DSP.
 
 **D-FACE Youtube Demo**
 [![Watch the demo](Pictures/Thumpnail.jpg)](https://youtu.be/u2mFalV7xSM)
+-Youtube-
 
 
-
+3D pronted case
 ![Front](Pictures/1795944679656.jpg)
 ![Front2](Pictures/1795944679680.jpg)
 ![Back](Pictures/1795946526664.jpg)
