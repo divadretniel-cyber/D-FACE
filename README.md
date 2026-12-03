@@ -14,6 +14,8 @@ and a **Raspberry Pi RP2354** that handles the audio I/O and DSP.
 - Ethernet AES67 / RAVENNA (8 channels each way at 100 Mbit/s, PTP slave or master, NMOS discovery): experimental
 - The firmware was mostly written with claude code.
 
+[![Watch the demo](Pictures/Thumpnail.jpg)](https://youtu.be/u2mFalV7xSM)
+
 ![Front](Pictures/1795944679656.jpg)
 ![Front2](Pictures/1795944679680.jpg)
 ![Back](Pictures/1795946526664.jpg)
