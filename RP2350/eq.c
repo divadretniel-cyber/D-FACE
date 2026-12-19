@@ -27,7 +27,7 @@
 #include "dac.h"
 #include "aes.h"
 
-typedef struct { float a1, a2, a3, m0, m1, m2; int slot, peak; } band_t;   /* peak: m0 = 1, m2 = 0 */
+typedef eq_band_t band_t;
 typedef struct { band_t b[EQ_BANDS]; int n; } eqset_t;
 typedef struct { int type; float f, g, q; } par_t;
 
@@ -39,7 +39,7 @@ static uint32_t s_mask_req, s_mask;                    /* main outputs: requeste
 static int s_hp_on;                                    /* headphone set active (within the limit) */
 static float s_mk[EQ_SETS];                            /* gain staging, dB, given back after the EQ */
 static float s_fs = 48000.0f;
-static int s_r96;
+static int s_r96, s_reserve;
 
 /* filter state per channel and band slot: 0..7 = DAC (6, 7 = Phones), 8..15 = AES 1-4 L/R */
 static float s_z[16][EQ_BANDS][2];
@@ -61,6 +61,12 @@ static void make_band(band_t *b, const par_t *p)
     b->a3 = g * b->a2;
 }
 
+void eq_make_band(eq_band_t *b, int type, float f, float gain_db, float q)
+{
+    const par_t p = { type, f, gain_db, q };
+    make_band(b, &p);
+}
+
 static void rebuild(int set)
 {
     eqset_t e;
@@ -76,7 +82,8 @@ static void clear_ch(int ch) { memset(s_z[ch], 0, sizeof(s_z[ch])); }
 /* channels over the limit stay unprocessed: phones first, then Line 1-6, then AES 1-4 */
 static void apply_limit(void)
 {
-    int left = s_r96 ? EQ_MAX_CH_96K : EQ_MAX_CH_48K;
+    int left = (s_r96 ? EQ_MAX_CH_96K : EQ_MAX_CH_48K) - s_reserve
+               - (s_r96 && s_reserve >= 2);        /* two inputs with drive cost > 2 channels at 96k */
     int hp = s_on[1] && left >= 2;
     if (hp) left -= 2;
     uint32_t m = 0;
@@ -124,6 +131,8 @@ void eq_set_cfg(int set, int on, uint32_t mask, float pre_db, float mk_db)
     if (set == 0) s_mask_req = mask & 0xF3Fu;
     apply_limit();
 }
+
+void eq_set_reserve(int n) { s_reserve = n; apply_limit(); }
 
 void eq_set_rate(int r96)
 {

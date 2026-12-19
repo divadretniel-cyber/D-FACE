@@ -14,6 +14,7 @@
 #include "debug.h"
 #include "board.h"
 #include "peq.h"
+#include "fx.h"
 #include "settings.h"
 #include "bootflag.h"
 #include "ipc_shared.h"
@@ -173,7 +174,12 @@ void Peq_Toggle(int set)
 }
 
 /* channel limit (same rule as the RP): phones first, then Line 1-6, then AES 1-4 (2 each) */
-static int limit(void) { return (SHM.magic == IPC_MAGIC && SHM.sample_rate > 48000u) ? MAX_CH_96K : MAX_CH_48K; }
+/* active input effects take channels: one each, three for both at 96 kHz (RP2350/fx.h) */
+static int limit(void)
+{
+    const int r96 = SHM.magic == IPC_MAGIC && SHM.sample_rate > 48000u, n = Fx_ActiveInputs();
+    return (r96 ? MAX_CH_96K : MAX_CH_48K) - n - (r96 && n >= 2);
+}
 static uint32_t eff_mask(int *hp_ok)
 {
     int left = limit(), hp = s_eq.s[1].on && left >= 2;

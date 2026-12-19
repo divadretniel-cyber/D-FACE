@@ -36,9 +36,9 @@ pico_sdk_init()
 # Final board "Audio Interface BIG": RP2354A (internal 2 MB flash), clocked
 # from Si5351 CLK0 (12.288 MHz on XIN). The SDK clock init is skipped because
 # XIN has no clock until the firmware has programmed the Si5351 (clocks.c).
-add_executable(RP2350 RP2350.c clocks.c si5351.c tdm.c dac.c adc.c aes.c dsp.c eq.c)
+add_executable(RP2350 RP2350.c clocks.c si5351.c tdm.c dac.c adc.c aes.c dsp.c eq.c fx.c)
 # EQ: separate VMUL + VADD (1 cycle each on the M33 FPU) beat a fused VFMA (3 cycles)
-set_source_files_properties(eq.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+set_source_files_properties(eq.c fx.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 pico_generate_pio_header(RP2350 ${CMAKE_CURRENT_LIST_DIR}/tdm.pio)
 pico_generate_pio_header(RP2350 ${CMAKE_CURRENT_LIST_DIR}/dac.pio)
 pico_generate_pio_header(RP2350 ${CMAKE_CURRENT_LIST_DIR}/adc.pio)

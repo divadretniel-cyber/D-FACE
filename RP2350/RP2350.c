@@ -24,6 +24,7 @@
 #include "aes.h"
 #include "dsp.h"
 #include "eq.h"
+#include "fx.h"
 
 #define PIN_RESET_DAC  7
 #define PIN_SHDNZ_ADC  12
@@ -205,6 +206,7 @@ int main(void)
             dac_poll();
             if (!quiet) adc_poll();        /* level statistics for the status print (before the link) */
             tdm_link_produce();
+            fx_poll();
         }
         int c = getchar_timeout_us(0);
         /* UI commands from the MCU (hex digits follow the letter):
@@ -215,7 +217,7 @@ int main(void)
          * A non-hex character aborts a command and is then handled as a normal command. */
         static int v_n = -1, v_need;
         static char v_cmd;
-        static uint8_t v_d[16];
+        static uint8_t v_d[32];
         if (c >= 0 && v_n >= 0)
         {
             int d = (c >= '0' && c <= '9') ? c - '0' : (c >= 'A' && c <= 'F') ? c - 'A' + 10 : -1;
@@ -250,6 +252,7 @@ int main(void)
                         if (changed) adc_set_rate(r96);
                         dsp_set_rate(r96);
                         eq_set_rate(r96);
+                        fx_set_rate(r96);
                     }
                     /* 'K' + 15: EQ band: set, band, type (0 off 1 peak 2 low shelf 3 high shelf),
                      * freq Hz (4), gain 0.01 dB + 0x8000 (4), Q x 1000 (4) */
@@ -267,6 +270,25 @@ int main(void)
                         for (int k = 0; k < 4; k++) { p = p << 4 | v_d[5 + k]; mk = mk << 4 | v_d[9 + k]; }
                         eq_set_cfg(v_d[0], v_d[1], m, ((float)p - 32768.0f) / 100.0f, (float)mk / 100.0f);
                     }
+                    /* 'X' + 15: input-effect EQ band: input, band, then as 'K' */
+                    if (xo_ok && v_cmd == 'X')
+                    {
+                        uint32_t f = 0, g = 0, q = 0;
+                        for (int k = 0; k < 4; k++) { f = f << 4 | v_d[3 + k]; g = g << 4 | v_d[7 + k]; q = q << 4 | v_d[11 + k]; }
+                        fx_set_band(v_d[0], v_d[1], v_d[2], (float)f, ((float)g - 32768.0f) / 100.0f, (float)q / 1000.0f);
+                    }
+                    /* 'W' + 26: input effects: input, flags (FX_F_*), then 4 digits each: low cut Hz, threshold
+                     * 0.01 dB + 0x8000, ratio x 100, attack 0.01 ms, release ms, make-up 0.01 dB + 0x8000 */
+                    if (xo_ok && v_cmd == 'W')
+                    {
+                        uint32_t a[6] = { 0 };
+                        for (int k = 0; k < 24; k++) a[k / 4] = a[k / 4] << 4 | v_d[2 + k];
+                        fx_set_cfg(v_d[0], v_d[1], (float)a[0], ((float)a[1] - 32768.0f) / 100.0f, (float)a[2] / 100.0f,
+                                   (float)a[3] / 100.0f, (float)a[4], ((float)a[5] - 32768.0f) / 100.0f);
+                    }
+                    /* 'Y' + 6: input-effect model: input, compressor type, drive character, drive 0..100 (2),
+                     * low cut 18 dB/oct */
+                    if (xo_ok && v_cmd == 'Y') fx_set_model(v_d[0], v_d[1], v_d[2], v_d[3] << 4 | v_d[4], v_d[5]);
                     /* 'I' + 3: polarity invert mask (bit 0..7 Line 1-6 / Phones L/R, 8..11 AES 1-4) */
                     if (xo_ok && v_cmd == 'I') tdm_set_polarity((uint32_t)(v_d[0] << 8 | v_d[1] << 4 | v_d[2]));
                     /* 'U' + 3: output level trim: output (0-5 Line 1-6, 6-9 AES 1-4), 0.5 dB steps + 0x80 */
@@ -283,11 +305,11 @@ int main(void)
             else v_n = -1;
         }
         if (c == 'V' || c == 'R' || c == 'A' || c == 'L' || c == 'F' || c == 'Q' || c == 'P' || c == 'C' ||
-            c == 'K' || c == 'J' || c == 'U' || c == 'I')
+            c == 'K' || c == 'J' || c == 'U' || c == 'I' || c == 'X' || c == 'W' || c == 'Y')
         {
             v_cmd = (char)c;
             v_need = (c == 'V' || c == 'A' || c == 'P') ? 4 : (c == 'R') ? 8 : (c == 'L' || c == 'F') ? 1 : (c == 'Q') ? 7 :
-                     (c == 'N') ? 3 : (c == 'C') ? 5 : (c == 'K') ? 15 : (c == 'J') ? 13 : (c == 'U' || c == 'I') ? 3 : 2;
+                     (c == 'N') ? 3 : (c == 'C') ? 5 : (c == 'K' || c == 'X') ? 15 : (c == 'W') ? 26 : (c == 'Y') ? 6 : (c == 'J') ? 13 : (c == 'U' || c == 'I') ? 3 : 2;
             v_n = 0;
             c = -1;
         }

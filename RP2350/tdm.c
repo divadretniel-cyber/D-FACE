@@ -18,6 +18,7 @@
 #include "dac.h"
 #include "dsp.h"
 #include "eq.h"
+#include "fx.h"
 #include "hardware/structs/m33.h"
 
 #define PIN_TDM_BCK   19   /* +1 = FS (GPIO20) */
@@ -224,8 +225,8 @@ volatile uint32_t g_link_test, g_lt_stat[3];
 /* Direct monitor per output k (0..7 DAC Line 1-6 / Phones L/R, 8..11 AES 1-4; MCU command
  * 'P' + output + input share 0..100 (2 hex) + input select): equal-power crossfade of the output's
  * own signal and input src (0 = In 1 + In 2, 1 = In 1, 2 = In 2). 0 % = untouched (bit-exact). */
-static float s_mgu[TDM_MON_OUTS] = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }, s_mgi[TDM_MON_OUTS];
-static uint8_t s_msrc[TDM_MON_OUTS];
+float s_mgu[TDM_MON_OUTS] = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }, s_mgi[TDM_MON_OUTS];   /* used by tdm_mon_mix(), tdm.h */
+uint8_t s_msrc[TDM_MON_OUTS];
 static volatile uint32_t s_mmask;                   /* bit k: output k mixes */
 
 void tdm_set_mon_out(int k, int pct, int src)
@@ -238,14 +239,6 @@ void tdm_set_mon_out(int k, int pct, int src)
     s_mgi[k] = sinf(a);
     s_msrc[k] = (uint8_t)(src >= 0 && src <= 2 ? src : 0);
     if (pct) s_mmask |= 1u << k; else s_mmask &= ~(1u << k);
-}
-
-uint32_t __not_in_flash_func(tdm_mon_mix)(int k, uint32_t usb, const float *in3)
-{
-    float v = (float)(int32_t)usb * s_mgu[k] + in3[s_msrc[k]] * s_mgi[k];     /* clipped below */
-    if (v > 2147483392.0f) v = 2147483392.0f;
-    if (v < -2147483648.0f) v = -2147483648.0f;
-    return (uint32_t)(int32_t)v & 0xFFFFFF00u;
 }
 
 static uint32_t __not_in_flash_func(link_read_frame)(void)   /* frame the spi_out DMA is reading */
@@ -342,10 +335,12 @@ void __not_in_flash_func(tdm_link_produce)(void)
         for (int k = 0; k < 8; k++) o[k] = route_one(raw, s_route[k]);
         uint32_t mm = s_mmask;                                   /* direct monitor: outputs with a mix */
         float in3[3] = { 0.0f, 0.0f, 0.0f };                     /* In 1 + In 2 (full sum), In 1, In 2 */
-        if (mm)
+        const uint32_t fx = g_fx_run, fxcap = g_fx_capture;      /* input effects: monitor only, d[0..1] stay dry */
+        if (mm | fx | fxcap)
         {
             in3[1] = (float)(int32_t)adc[s_adc_rd * 2u];
             in3[2] = (float)(int32_t)adc[s_adc_rd * 2u + 1u];
+            if (fx) fx_process(&in3[1]);
             in3[0] = in3[1] + in3[2];
         }
         aes_push_frame(raw, mm >> 8, in3);                       /* AES: own source + monitor + filters */
@@ -356,6 +351,17 @@ void __not_in_flash_func(tdm_link_produce)(void)
         for (uint32_t pm = s_pol & 0xFFu, k = 0; pm; pm >>= 1, k++)      /* polarity invert */
             if (pm & 1u) o[k] = (int32_t)o[k] == INT32_MIN ? 0x7FFFFF00u : (uint32_t)(-(int32_t)o[k]);
         for (int k = 0; k < 6; k++) d[2 + k] = o[k];             /* loopback = Line 1-6 as played */
+        if (fxcap)                                               /* capture 7/8 = In 1/2 as monitored */
+            for (int k = 0; k < 2; k++)
+            {
+                float v = in3[1 + k];
+                if (v > 2147483392.0f) v = 2147483392.0f;
+                if (v < -2147483648.0f) v = -2147483648.0f;
+                d[6 + k] = (uint32_t)(int32_t)v & 0xFFFFFF00u;
+            }
+        if (fx)                                                  /* gain reduction for the web page: spare low */
+            for (int k = 0; k < 2; k++)                          /* byte of slots 2/3 (24-bit audio above it) */
+                d[2 + k] = (d[2 + k] & 0xFFFFFF00u) | (((fx >> k) & 1u) ? fx_gr(k) : 0u);
         uint32_t *q = &g_dac_ring[s_rx_rd * 8u];
         if (!g_rate96) for (int k = 0; k < 8; k++) q[k] = o[k];
         else

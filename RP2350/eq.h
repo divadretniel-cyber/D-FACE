@@ -21,6 +21,11 @@ void eq_set_band(int set, int band, int type, float f, float gain_db, float q);
  * given back after the EQ on the processed channels (DAC attenuator / AES gain) */
 void eq_set_cfg(int set, int on, uint32_t mask, float pre_db, float mk_db);
 void eq_set_rate(int r96);
+void eq_set_reserve(int n);                  /* channels taken off the limit (input effects, fx.c) */
+
+/* one band of the filter (also used by fx.c); peak: m0 = 1, m2 = 0 */
+typedef struct { float a1, a2, a3, m0, m1, m2; int slot, peak; } eq_band_t;
+void eq_make_band(eq_band_t *b, int type, float f, float gain_db, float q);   /* at the current rate */
 
 void eq_process_dac(uint32_t *o8);           /* Line 1-6 (main), Phones L/R (headphone set) */
 void eq_process_aes(int32_t *lr8);           /* AES 1-4 L/R (main) */

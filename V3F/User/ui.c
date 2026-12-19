@@ -13,6 +13,7 @@
 #include "settings.h"
 #include "ipc_shared.h"
 #include "peq.h"
+#include "fx.h"
 
 /* ======================= themes (USB_Test display.c, spec section 12) ======================= */
 #define N_SEG 20
@@ -895,6 +896,7 @@ static void input_set_48v(int in, int on)
 /* ======================= list pages (Settings-list style) ======================= */
 /* Pages:    Meters / Inputs / Headphones / RTA / Settings
  * Inputs:   Input 1 / Input 2 / < Back
+ *           + Effects row: master switch of the input effects (press = on/off; settings: web page)
  * Input n:  Source / Gain / Pad / Phantom / < Back   (press = edit, turn = change, press = done)
  * Settings: Outputs / EQ / Source / Network / Display & LEDs / Update / < Back
  * Outputs:  XLR 1-4 / Line 5 / Line 6 / Phones L/R / < Back (value = "USB n" or the AES pair)
@@ -1065,8 +1067,8 @@ static int *led_pct_ptr(int item)                       /* 0..100 % setting of a
 enum { IN_SOURCE, IN_GAIN, IN_PAD, IN_PHANTOM, IN_BACK, IN_COUNT };
 static const char *const INPUT_ROWS[IN_COUNT] = { "Source", "Gain", "Pad", "Phantom", "< Back" };
 #define DESIGN_ROWS (THEME_COUNT + 1)          /* themes + "< Back" */
-enum { INL_IN1, INL_IN2, INL_BACK, INL_COUNT };
-static const char *const INLIST_ROWS[INL_COUNT] = { "Input 1", "Input 2", "< Back" };
+enum { INL_IN1, INL_IN2, INL_FX, INL_BACK, INL_COUNT };
+static const char *const INLIST_ROWS[INL_COUNT] = { "Input 1", "Input 2", "Effects", "< Back" };
 enum { PICK_REC, PICK_INLIST, PICK_PHONES, PICK_RTA, PICK_SETTINGS, PICK_COUNT };
 static const char *const PICK_ROWS[PICK_COUNT] = { "Meters", "Inputs", "Headphones", "RTA", "Settings" };
 static const int PICK_PAGE[PICK_COUNT] = { PAGE_INPUTS, PAGE_INLIST, PAGE_PHONES, PAGE_RTA, PAGE_SETTINGS };
@@ -1147,6 +1149,7 @@ static const char *list_value(int i, char *buf)
         return "";
     }
     if (s_page == PAGE_APPEAR) return i < AP_BACK ? ">" : "";
+    if (s_page == PAGE_INLIST) return i == INL_FX ? (Fx_On() ? "On" : "Off") : "";
     if (s_page == PAGE_EQLIST) return i < EQL_BACK ? (Peq_On(i) ? "On" : "Off") : "";
     if (s_page == PAGE_PEQ)
     {
@@ -1642,6 +1645,7 @@ void Ui_Init(void)
     s_page = PAGE_INPUTS;
     app_settings_t a;
     int loaded = (Settings_Load(&a) == 0);
+    Fx_Init();                                                   /* input effects (own flash record) */
     Peq_Init();                                                  /* parametric EQ (own flash record) */
     if (loaded)
     {
@@ -2217,6 +2221,7 @@ void Ui_Button(void)
             break;
         case PAGE_INLIST:
             if (s_sel == INL_BACK) { s_picker_from = PAGE_INLIST; go(PAGE_PICKER, PICK_INLIST); }
+            else if (s_sel == INL_FX) { Fx_Toggle(); draw_list_row(s_sel, 1); }
             else { s_input = s_sel - INL_IN1; go(PAGE_INPUT, 0); }
             break;
         case PAGE_INPUT:
@@ -2366,6 +2371,7 @@ void Ui_Tick(uint32_t now)
         s_dirty = 0;
         settings_store();
     }
+    Fx_Tick(now);                                                /* input effects: same */
     Peq_Tick(now);                                               /* EQ: RP link + its own save */
     for (int ch = 0; ch < 2; ch++)
     {
@@ -2462,7 +2468,7 @@ int Ui_WebGet(char *b, int n)
     JA("route", s_out_route, ROUTE_OUTS); JA("xlr", s_xlr, XLR_COUNT);
     J("\"flt\":[");
     for (int i = 0; i < FLT_SETS; i++) J(i ? ",[%d,%d,%d,%d]" : "[%d,%d,%d,%d]", s_flt[i][0], s_flt[i][1], s_flt[i][2], s_flt[i][3]);
-    J("],\"mon_link\":%d,\"pol\":%lu", s_mon_link, (unsigned long)s_pol);
+    J("],\"mon_link\":%d,\"pol\":%lu,\"fx\":%d", s_mon_link, (unsigned long)s_pol, Fx_On());
     J(",\"flip\":%d,\"rta_fine\":%d,\"rta_agc\":%d,\"rta_head\":%d", s_flip, s_rta_fine, s_rta_agc_ms, s_rta_head);
     J(",\"flt_link\":%d,\"ss_on\":%d,\"ss_delay\":%d,\"rta_peak\":%d,\"rta_src\":%d,", s_flt_link, s_ss_on,
       s_ss_delay, s_rta_peak_on, s_rta_src);
@@ -2503,7 +2509,7 @@ int Ui_WebMeters(char *b, int n)
         volatile int16_t *q = SHM.loud_blk[(first + k) % 16u];
         J(k ? ",[%d,%d,%d]" : "[%d,%d,%d]", q[0], q[1], q[2]);
     }
-    J("]}");
+    J("],\"gr\":[%d,%d]}", Fx_Gr(0), Fx_Gr(1));              /* input effects: gain reduction, 0.1 dB */
 #undef J
     return o < n ? o : -1;
 }
@@ -2512,6 +2518,7 @@ int Ui_WebMeters(char *b, int n)
 enum { WR_ROWS = 1, WR_VOL = 2, WR_PHONES = 4, WR_INPUTS = 8, WR_RTA = 16, WR_ALL = 32 };
 static uint8_t s_web_redraw;
 static uint32_t s_web_redraw_at;
+void Ui_FxChanged(void) { s_rev++; s_web_redraw |= WR_ROWS; }   /* fx.c: saved there */
 
 /* a[] = indices then value. Returns 0 ok, -1 unknown key, -2 bad index / arguments. */
 int Ui_WebSet(const char *k, int na, const int *a)

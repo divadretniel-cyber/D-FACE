@@ -28,7 +28,18 @@ extern uint32_t g_tdm_rx[TDM_RX_FRAMES * 8];
  * crossfade between the USB headphone mix and In1 + In2 (clipped). 0 = off. */
 #define TDM_MON_OUTS 12                         /* 0..7 DAC Line 1-6 / Phones L/R, 8..11 AES 1-4 */
 void tdm_set_mon_out(int k, int pct, int src);  /* pct 0..100, src 0 = In1+In2, 1 = In1, 2 = In2 */
-uint32_t tdm_mon_mix(int k, uint32_t usb, const float *in3);   /* crossfade of output k (also for aes.c) */
+/* crossfade of output k (also for aes.c). Inline, and VCVT saturates at full scale by itself: the former
+ * function with two float compares cost ~40 cycles per output channel. */
+extern float s_mgu[TDM_MON_OUTS], s_mgi[TDM_MON_OUTS];
+extern uint8_t s_msrc[TDM_MON_OUTS];
+static inline __attribute__((always_inline)) uint32_t tdm_mon_mix(int k, uint32_t usb, const float *in3)
+{
+    float v = (float)(int32_t)usb * s_mgu[k] + in3[s_msrc[k]] * s_mgi[k], i;
+    uint32_t r;
+    __asm ("vcvt.s32.f32 %0, %1" : "=t" (i) : "t" (v));
+    __asm ("vmov %0, %1" : "=r" (r) : "t" (i));
+    return r & 0xFFFFFF00u;
+}
 
 /* DAC routing: slot o (Line 1-6, phones L/R) = USB channel r8[o] (1..8), 0 = silent. */
 void tdm_set_polarity(uint32_t mask);   /* bit 0..7 DAC Line 1-6 / Phones L/R, 8..11 AES 1-4 */

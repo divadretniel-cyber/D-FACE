@@ -16,6 +16,7 @@
 #include "front.h"
 #include "ui.h"
 #include "peq.h"
+#include "fx.h"
 #include "bootflag.h"
 #include "ipc_shared.h"
 
@@ -438,6 +439,21 @@ static void web_cmd(char *line)
     else if (!strcmp(tok[0], "eqb") || !strcmp(tok[0], "eqc") || !strcmp(tok[0], "eqp"))
     {
         int r = Peq_WebCmd(nt, tok);
+        if (r == 0) snprintf(s_webbuf, sizeof(s_webbuf), "@ok %lu\n", (unsigned long)Ui_WebRev());
+        else snprintf(s_webbuf, sizeof(s_webbuf), "@err %s %s\n", r == -1 ? "cmd" : "args", tok[0]);
+        web_out(s_webbuf);
+    }
+    else if (!strcmp(tok[0], "fx"))                   /* @fx -> @X {input effects JSON} */
+    {
+        int n = Fx_WebGet(s_webbuf + 3, sizeof(s_webbuf) - 5);
+        if (n < 0) { web_out("@err overflow\n"); return; }
+        s_webbuf[0] = '@'; s_webbuf[1] = 'X'; s_webbuf[2] = ' ';
+        s_webbuf[3 + n] = '\n'; s_webbuf[4 + n] = 0;
+        web_out(s_webbuf);
+    }
+    else if (!strcmp(tok[0], "fxs") || !strcmp(tok[0], "fxb"))
+    {
+        int r = Fx_WebCmd(nt, tok);
         if (r == 0) snprintf(s_webbuf, sizeof(s_webbuf), "@ok %lu\n", (unsigned long)Ui_WebRev());
         else snprintf(s_webbuf, sizeof(s_webbuf), "@err %s %s\n", r == -1 ? "cmd" : "args", tok[0]);
         web_out(s_webbuf);

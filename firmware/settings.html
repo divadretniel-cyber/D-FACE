@@ -145,6 +145,20 @@
   .corr-track i { position: absolute; top: 0; bottom: 0; }
   .corr-track b { position: absolute; top: -2px; bottom: -2px; width: 3px; margin-left: -1px; background: #fff; border-radius: 1px; }
   .corr-scale { display: flex; justify-content: space-between; color: var(--dim); font-size: 11px; margin-top: 2px; }
+  /* input effects */
+  .fx-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 28px; }
+  .fx-ins { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 8px 28px; margin-top: 10px; }
+  .fx-in { border-top: 1px solid var(--line); padding-top: 10px; min-width: 0; }
+  .fx-in canvas { width: 100%; height: 120px; display: block; background: #0c0e12; border-radius: 6px; }
+  .fx-in .body.off { opacity: .45; }
+  .fx-band { display: grid; grid-template-columns: 1.3fr 1fr 1fr 1fr; gap: 6px; margin: 4px 0; }
+  .fx-band.hd { color: var(--dim); font-size: 12px; margin-bottom: 0; }
+  .fx-band input { width: 100%; min-width: 0; background: var(--card2); color: var(--text); border: 1px solid var(--line);
+                   border-radius: 6px; padding: 4px 6px; font: inherit; }
+  .fx-band input:disabled { opacity: .4; }
+  .fx-in .seg { margin-bottom: 8px; }
+  #fxNone { grid-column: 1 / -1; }
+  .bar.gr i { left: auto; right: 0; background: var(--warn); }
   /* parametric EQ */
   .peq-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
   .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
@@ -208,6 +222,7 @@
 <nav id="nav">
   <button data-tab="levels"><svg viewBox="0 0 24 24"><path d="M4 20V10M9 20V4M14 20v-7M19 20V8"/></svg>Meters</button>
   <button data-tab="inputs"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Inputs</button>
+  <button data-tab="recdsp"><svg viewBox="0 0 24 24"><path d="M6 3v18M12 3v18M18 3v18"/><path d="M3.5 15h5M9.5 8h5M15.5 13h5"/></svg>Recording DSP</button>
   <button data-tab="outputs"><svg viewBox="0 0 24 24"><path d="M4 6h5l6 12h5M4 18h5l2-4M15 6h5M13 10l2-4"/></svg>Outputs</button>
   <button data-tab="eq"><svg viewBox="0 0 24 24"><path d="M3 15c3 0 4-8 9-8s5 10 9 10"/><path d="M3 20h18"/></svg>EQ</button>
   <button data-tab="appearance"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Display &amp; LEDs</button>
@@ -256,6 +271,12 @@
     <div class="ptitle">Inputs</div>
     <section class="card" id="cIn0"><h2>Input 1</h2></section>
     <section class="card" id="cIn1"><h2>Input 2</h2></section>
+  </div>
+
+  <div class="panel" data-tab="recdsp">
+    <div class="ptitle">Recording DSP</div>
+    <div class="note" id="fxNone">Connect the interface to see the recording effects. If nothing appears, its firmware is too old for this page.</div>
+    <section class="card wide" id="cFx"><h2>Effects on the direct monitor</h2></section>
   </div>
 
   <div class="panel" data-tab="outputs">
@@ -450,7 +471,7 @@ async function connect() {
   connected = true;
   setStatus("connecting...", false);
   readLoop();
-  send("hello"); send("get"); send("eq");
+  send("hello"); send("get"); send("eq"); FX.reset();
   pollTimer = setInterval(poll, 16);           /* up to ~60 meter frames/s, one request in flight */
 }
 
@@ -490,20 +511,21 @@ function onLine(line) {
   const tag = line.slice(0, 2), body = line.slice(3);
   if (tag === "@h") { const fw = body.replace(/^hi aif1 /, ""); setStatus("connected", true);
                       document.getElementById("devFw").textContent = fw || "-"; render(); }
-  else if (tag === "@J") { waitGet = false; try { st = JSON.parse(body); render(); } catch (e) { console.warn(e, body); } }
+  else if (tag === "@J") { waitGet = false; try { st = JSON.parse(body); render(); if ("fx" in st) send("fx"); } catch (e) { console.warn(e, body); } }
   else if (tag === "@M") {
     waitM = false;
     try { const m = JSON.parse(body); lastM = m; scheduleDraw(); LOUD.feed(m);
           if (st && m.rev !== st.rev && !waitGet && performance.now() - lastGetAt > 250) getAll(); } catch (e) {}
   }
   else if (tag === "@Q") { try { PEQ.onJson(JSON.parse(body)); } catch (e) { console.warn(e, body); } }
+  else if (tag === "@X") { try { FX.onJson(JSON.parse(body)); } catch (e) { console.warn(e, body); } }
   else if (tag === "@e") toast("Device: " + line.slice(1));
 }
 let drawPending = false;                       /* draw once per screen frame, newest data */
 function scheduleDraw() {
   if (drawPending) return;
   drawPending = true;
-  requestAnimationFrame(() => { drawPending = false; if (lastM) drawMeters(lastM); });
+  requestAnimationFrame(() => { drawPending = false; if (lastM) { drawMeters(lastM); FX.meters(lastM.gr); } });
 }
 function getAll() { waitGet = true; lastGetAt = performance.now(); send("get"); send("eq"); }
 let pollSent = 0;
@@ -690,6 +712,7 @@ function showTab(t) {
   try { localStorage.setItem("aif_tab", t); } catch (e) {}
   if (lastM) scheduleDraw();                   /* RTA canvas gets its size when shown */
   if (t === "eq") requestAnimationFrame(() => PEQ.draw());
+  if (t === "recdsp") requestAnimationFrame(() => FX.redraw());
 }
 
 /* ---------------- tooltips: one place for every explanation (hover; dotted underline = there is one) ---------------- */
@@ -732,6 +755,24 @@ const TIPS = {                                  /* container id -> { row label -
     "Peak hold": "One LED holds the recent peak.",
   }, COLOR_TIPS),
   cNet: { "Sample rate": "Sample rate of the AES67 network stream." },
+  cFx: {
+    "Effects": "Master switch, also on the display (Inputs → Effects). While on, each processed input takes one channel off the output EQ limit (EQ tab); both together take three at 96 kHz, so switch off an input you do not use.",
+    "Record on 7/8": "USB recording channels 7/8 carry inputs 1/2 as you hear them, instead of the copy of Line 5/6. Channels 1/2 stay dry.",
+    "Low cut": "Removes rumble and handling noise (12 dB per octave, British EQ 18 dB per octave).",
+    "Low boost": "Lifts the lows below the chosen frequency.",
+    "Low cut amount": "Cuts a little higher than the boost. Using both together gives a full bottom with a cleaner low mid.",
+    "Bandwidth": "Width of the high boost: low = narrow and strong, high = wide and gentle.",
+    "Peak reduction": "How much the opto compressor works. The timing adapts by itself: short peaks let go quickly, long loud passages slowly.",
+    "Input": "Pushes the signal into the fixed threshold of the FET compressor: more input = more compression.",
+    "Output": "Sets the level after the FET compressor.",
+    "Drive": "Adds harmonics (colour). Above about 50 % it is clearly audible on loud words.",
+    "Character": "Tube = warmer, FET = more edge.",
+    "Threshold": "Above this level the compressor turns the voice down.",
+    "Ratio": "How strongly it turns down: 4 : 1 = 4 dB more input gives 1 dB more output.",
+    "Attack": "How fast it reacts to a louder voice.", "Release": "How fast it lets go again.",
+    "Make-up": "Raises the level again after the compression.",
+    "Reduction": "How much the compressor is turning down right now. A few dB on loud words is typical.",
+  },
   cPeq: {
     "Preamp": "Lowers the level before the EQ to make room for boosts. Not set automatically: the info line warns when the curve may clip.",
     "Type": "Peak = bell around the frequency; Low / High shelf = raises or lowers everything below / above it.",
@@ -1684,7 +1725,7 @@ const PEQ = (() => {
     AE.wire();
     let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { draw(); AE.plot(); }, 100); });
   }
-  return { init, onJson, draw, get sets() { return eq && eq.sets; }, get state() { return eq; },
+  return { init, onJson, draw, coef, magDb, get sets() { return eq && eq.sets; }, get state() { return eq; },
            restore(sets) {                         /* backup restore: both sets */
              if (!Array.isArray(sets)) return 0;
              let n = 0;
@@ -1698,11 +1739,253 @@ const PEQ = (() => {
            } };
 })();
 
+/* ---------------- input effects (V3F fx.c, audio on the RP: RP2350/fx.c) ----------------
+ * Per input: low cut -> 4 EQ bands -> compressor, heard through the direct monitor only. */
+const FX = (() => {
+  const $ = id => document.getElementById(id);
+  const KEYS = ["on", "lc", "comp", "lcf", "thr", "ratio", "att", "rel", "mk"];
+  const db = v => (v > 0 ? "+" : "") + (v / 100).toFixed(1) + " dB";
+  const log = (lo, hi) => [s => lo * Math.pow(hi / lo, s / 1000), v => 1000 * Math.log(v / lo) / Math.log(hi / lo)];
+  /* model knobs (V3F fx.c XKEYS): every preset starts from these, so nothing is left over from the last one */
+  const X0 = { ctype: 0, opr: 40, ogn: 600, ain: 1400, aout: -800, arat: 0, aatt: 3, arel: 5, eqm: 0, plf: 2, plb: 0, pla: 0,
+               phf: 4, phb: 0, pbw: 50, paf: 1, pha: 0, bhp: 2, blf: 2, blg: 0, bmf: 3, bmg: 0, bhg: 0, drv: 0, dch: 1 };
+  const FLAT = [[0, 250, 0, 1000], [0, 3500, 0, 1000], [0, 10000, 0, 700], [0, 1000, 0, 1000]];
+  const BASE = { lc: 1, lcf: 80, comp: 1, thr: -2400, ratio: 250, att: 100, rel: 120, mk: 400, b: FLAT };
+  const PRESETS = {                              /* "Voice light" = the firmware's default (fx.c) */
+    "Voice light":  { b: [[1, 250, -200, 1000], [1, 3500, 200, 800], [3, 10000, 200, 700], [0, 1000, 0, 1000]] },
+    "Voice strong": { lcf: 100, thr: -3000, ratio: 400, att: 50, rel: 100, mk: 900,
+                      b: [[1, 250, -300, 1000], [1, 3500, 350, 800], [3, 10000, 300, 700], [0, 1000, 0, 1000]] },
+    "Smooth vocal (Opto + Passive)": { ctype: 1, opr: 55, ogn: 600, eqm: 1, plf: 3, plb: 20, pla: 30, phf: 5, phb: 30, pbw: 70, drv: 25, dch: 1 },
+    "Upfront vocal (FET + British)": { ctype: 2, ain: 1600, aout: -900, arat: 0, aatt: 3, arel: 6, eqm: 2, bhp: 2, blf: 2, blg: -200, bmf: 3, bmg: 300, bhg: 300, drv: 35, dch: 0 },
+    "Warm speech (Opto + British)":  { ctype: 1, opr: 50, ogn: 500, eqm: 2, bhp: 2, blf: 2, blg: 200, bmf: 0, bmg: -300, bhg: 200, drv: 30, dch: 1 },
+    "Compressor only": { lc: 0, ratio: 300, mk: 500 },
+    "Neutral":      { lc: 0, comp: 0, ratio: 200, mk: 0 },
+  };
+  for (const n in PRESETS) PRESETS[n] = Object.assign({}, X0, BASE, PRESETS[n]);
+  let fx = null, busy = 0, refetch = false;
+  const upd = [];                                /* refresh functions of the controls */
+  const tmr = new Map();
+  function put(id, line, now) {                  /* throttled like setVal; the last value always goes out */
+    busy = performance.now() + 1200;
+    const t = tmr.get(id);
+    if (now) { if (t) t.line = null; send(line); return; }
+    if (t) { t.line = line; return; }
+    send(line);
+    const o = { line: null };
+    tmr.set(id, o);
+    setTimeout(() => { if (o.line) send(o.line); tmr.delete(id); }, 60);
+  }
+  const key = (i, k, v, now) => { fx.in[i][k] = v; put(i + k, `fxs ${i} ${k} ${v}`, now); refresh(); };
+  const band = (i, n, now) => { const b = fx.in[i].b[n]; put(i + "b" + n, `fxb ${i} ${n} ${b.join(" ")}`, now); refresh(); };
+  function refresh() { if (fx) upd.forEach(f => f()); }
+
+  function sw(parent, label, get, set) {
+    const w = document.createElement("label"); w.className = "sw";
+    const e = document.createElement("input"); e.type = "checkbox"; w.append(e, document.createElement("span"));
+    const v = document.createElement("span"); v.className = "val";
+    e.onchange = () => { if (fx) set(e.checked ? 1 : 0); };
+    row(parent, label, w, v);
+    upd.push(() => { e.checked = !!get(); v.textContent = get() ? "On" : "Off"; });
+  }
+  function sl(parent, label, i, k, lo, hi, step, fmt, isLog) {
+    const e = document.createElement("input"); e.type = "range";
+    const [to, from] = isLog ? log(lo, hi) : [v => v, v => v];
+    e.min = isLog ? 0 : lo; e.max = isLog ? 1000 : hi; e.step = isLog ? 1 : step;
+    const v = document.createElement("span"); v.className = "val";
+    const val = () => Math.max(lo, Math.min(hi, Math.round(to(+e.value) / step) * step));
+    e.oninput = () => { if (fx) key(i, k, val(), false); };
+    e.onchange = () => { if (fx) key(i, k, val(), true); };
+    row(parent, label, e, v);
+    upd.push(() => { if (document.activeElement !== e || performance.now() > busy) e.value = from(fx.in[i][k]); v.textContent = fmt(fx.in[i][k]); });
+  }
+
+  /* analog-style EQ models -> filter bands, the same integer mapping as the device (V3F fx.c derive()) */
+  function eqBands(p) {
+    const T = Math.trunc;
+    if (p.eqm === 1) {
+      const lf = [20, 30, 60, 100][p.plf];
+      return { lc: p.lc, lc18: 0, lcf: p.lcf, b: [
+        [p.plb ? 2 : 0, T(lf * 3 / 2), T(p.plb * 27 / 2), 500],
+        [p.pla ? 2 : 0, T(lf * 7 / 2), -T(p.pla * 35 * (200 - p.plb) / 400), 500],
+        [p.phb ? 1 : 0, [3000, 4000, 5000, 8000, 10000, 12000, 16000][p.phf], T(p.phb * (1800 - 8 * p.pbw) / 100), 1600 - 11 * p.pbw],
+        [p.pha ? 3 : 0, T([5000, 10000, 20000][p.paf] * 7 / 10), -p.pha * 16, 500]] };
+    }
+    if (p.eqm === 2)
+      return { lc: p.bhp ? 1 : 0, lc18: 1, lcf: [50, 50, 80, 160, 300][p.bhp], b: [
+        [p.blg ? 2 : 0, T([35, 60, 110, 220][p.blf] * 7 / 5), p.blg, 900],
+        [p.bmg ? 1 : 0, [360, 700, 1600, 3200, 4800, 7200][p.bmf], p.bmg, 600 + T(Math.abs(p.bmg) / 3)],
+        [p.bhg ? 3 : 0, 8000, p.bhg, 600], [0, 1000, 0, 1000]] };
+    return { lc: p.lc, lc18: 0, lcf: p.lcf, b: p.b };
+  }
+
+  function draw(i) {                             /* low cut + EQ curve, +-18 dB */
+    const cv = $("fxCv" + i), W = cv.clientWidth, H = cv.clientHeight, dpr = window.devicePixelRatio || 1;
+    if (!fx || !W) return;
+    if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    const g = cv.getContext("2d"), fs = fx.rate || 48000, p = eqBands(fx.in[i]);
+    const X = f => Math.log(f / 20) / Math.log(1000) * W, Y = d => H / 2 - d / 20 * H / 2;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    g.font = "10px sans-serif"; g.fillStyle = "#8b93a3"; g.strokeStyle = "#2a2f3a"; g.lineWidth = 1;
+    for (const d of [-12, 0, 12]) { g.beginPath(); g.moveTo(0, Y(d)); g.lineTo(W, Y(d)); g.stroke(); g.fillText(d + " dB", 4, Y(d) - 3); }
+    for (const [f, t] of [[100, "100"], [1000, "1k"], [10000, "10k"]]) { g.beginPath(); g.moveTo(X(f), 0); g.lineTo(X(f), H); g.stroke(); g.fillText(t, X(f) + 3, H - 4); }
+    const cs = p.b.filter(b => b[0]).map(b => PEQ.coef(b[0], b[1], b[2] / 100, b[3] / 1000, fs));
+    const T = f => Math.tan(Math.PI * f / fs);
+    g.beginPath(); g.strokeStyle = fx.on && fx.in[i].on ? "#3fb6ff" : "#8b93a3"; g.lineWidth = 2;
+    for (let x = 0; x <= W; x += 2) {
+      const f = Math.min(20 * Math.pow(1000, x / W), 0.49 * fs), w = 2 * Math.PI * f / fs;
+      let d = 0; for (const c of cs) d += PEQ.magDb(c, w);
+      if (p.lc) { const o = Math.pow(T(f) / T(p.lcf), p.lc18 ? 6 : 4); d += 10 * Math.log10(o / (1 + o) + 1e-12); }
+      x ? g.lineTo(x, Y(d)) : g.moveTo(x, Y(d));
+    }
+    g.stroke();
+  }
+
+  function apply(i, p) {
+    for (const k of KEYS.concat(Object.keys(X0))) if (k !== "on" && k in p) { fx.in[i][k] = p[k]; send(`fxs ${i} ${k} ${p[k] | 0}`); }
+    p.b.slice(0, 4).forEach((b, n) => { fx.in[i].b[n] = b.slice(); send(`fxb ${i} ${n} ${b.map(x => x | 0).join(" ")}`); });
+    busy = performance.now() + 1200; refresh();
+  }
+
+  const show = on => { $("cFx").style.display = on ? "" : "none"; $("fxNone").hidden = on; };
+
+  function build() {
+    const c = $("cFx"), top = document.createElement("div"); top.className = "fx-top"; c.append(top);
+    sw(top, "Effects", () => fx.on, v => { fx.on = v; put("m", `fxs 0 master ${v}`, true); refresh(); });
+    sw(top, "Record on 7/8", () => fx.cap, v => { fx.cap = v; put("cap", `fxs 0 cap ${v}`, true); refresh(); });
+    note(c, "Heard through the direct monitor only (Outputs tab: Mix). USB channels 1/2 always record the dry inputs. " +
+            "Switch off software monitoring in the recording program, otherwise you hear yourself twice.");
+    const w = document.createElement("div"); w.className = "fx-ins"; c.append(w);
+    for (let i = 0; i < 2; i++) {
+      const d = document.createElement("div"); d.className = "fx-in"; w.append(d);
+      sw(d, "Input " + (i + 1), () => fx.in[i].on, v => key(i, "on", v, true));
+      const b = document.createElement("div"); b.className = "body"; d.append(b);
+      upd.push(() => b.classList.toggle("off", !(fx.on && fx.in[i].on)));
+      const ps = document.createElement("select");
+      ps.append(new Option("Load a preset…", ""), ...Object.keys(PRESETS).map(n => new Option(n, n)), new Option("Copy from input " + (2 - i), "copy"));
+      ps.onchange = () => { if (fx && ps.value) apply(i, ps.value === "copy" ? fx.in[1 - i] : PRESETS[ps.value]); ps.value = ""; };
+      row(b, "Preset", ps);
+      const grp = (key, val) => {                /* controls of one model, shown when it is selected */
+        const g = document.createElement("div"); b.append(g);
+        upd.push(() => { g.hidden = !val.includes(fx.in[i][key]); }); return g;
+      };
+      const seg = (key, names) => {              /* model selector */
+        const s = document.createElement("div"); s.className = "seg"; b.append(s);
+        names.forEach((n, v) => { const x = document.createElement("button"); x.textContent = n[0]; x.title = n[1]; s.append(x);
+          x.onclick = () => { if (fx) key_(key, v); }; upd.push(() => { x.classList.toggle("on", fx.in[i][key] === v); x.setAttribute("aria-pressed", fx.in[i][key] === v); }); });
+      };
+      const key_ = (k, v) => key(i, k, v, true);
+      const pick = (parent, label, k, names, base = 0) => {
+        const e = document.createElement("select"); names.forEach((n, v) => e.append(new Option(n, v + base)));
+        e.onchange = () => { if (fx) key_(k, +e.value); };
+        row(parent, label, e); upd.push(() => { e.value = fx.in[i][k]; });
+      };
+      const knob = v => (v / 10).toFixed(1), off = v => v ? knob(v) : "Off";
+
+      h3(b, "EQ");
+      seg("eqm", [["Clean", "Free parametric EQ"], ["Passive", "Tube-style passive EQ with separate low boost and low cut"],
+                  ["British", "Classic console EQ with stepped frequencies"]]);
+      const cv = document.createElement("canvas"); cv.id = "fxCv" + i; b.append(cv);
+      upd.push(() => draw(i));
+      const lo = grp("eqm", [0, 1]);
+      sw(lo, "Low cut", () => fx.in[i].lc, v => key(i, "lc", v, true));
+      sl(lo, "Low cut freq", i, "lcf", 20, 400, 1, v => v + " Hz", true);
+      const ec = grp("eqm", [0]);
+      const hd = document.createElement("div"); hd.className = "fx-band hd"; hd.innerHTML = "<span>Band</span><span>Hz</span><span>dB</span><span>Q</span>"; ec.append(hd);
+      for (let n = 0; n < 4; n++) {
+        const r = document.createElement("div"); r.className = "fx-band"; ec.append(r);
+        const t = document.createElement("select"); ["Off", "Peak", "Low shelf", "High shelf"].forEach((x, v) => t.append(new Option(x, v)));
+        t.setAttribute("aria-label", `Band ${n + 1} type`);
+        t.onchange = () => { if (fx) { fx.in[i].b[n][0] = +t.value; band(i, n, true); } };
+        r.append(t);
+        const num = (j, nm, lo, hi, step, mul) => {
+          const e = document.createElement("input"); e.type = "number"; e.min = lo; e.max = hi; e.step = step;
+          e.setAttribute("aria-label", `Band ${n + 1} ${nm}`);
+          const take = now => { const v = parseFloat(e.value); if (!fx || !isFinite(v)) return;
+                                fx.in[i].b[n][j] = Math.round(Math.max(lo, Math.min(hi, v)) * mul); band(i, n, now); };
+          e.oninput = () => take(false);
+          e.onchange = () => { take(true); e.value = fx.in[i].b[n][j] / mul; };
+          r.append(e);
+          upd.push(() => { const b = fx.in[i].b[n]; e.disabled = !b[0]; if (document.activeElement !== e) e.value = b[j] / mul; });
+        };
+        num(1, "frequency", 20, 20000, 10, 1); num(2, "gain", -18, 18, 0.5, 100); num(3, "Q", 0.1, 10, 0.1, 1000);
+        upd.push(() => { t.value = fx.in[i].b[n][0]; });
+      }
+      const ep = grp("eqm", [1]);
+      pick(ep, "Low freq", "plf", ["20 Hz", "30 Hz", "60 Hz", "100 Hz"]);
+      sl(ep, "Low boost", i, "plb", 0, 100, 1, off);
+      sl(ep, "Low cut amount", i, "pla", 0, 100, 1, off);
+      pick(ep, "High freq", "phf", ["3 kHz", "4 kHz", "5 kHz", "8 kHz", "10 kHz", "12 kHz", "16 kHz"]);
+      sl(ep, "High boost", i, "phb", 0, 100, 1, off);
+      sl(ep, "Bandwidth", i, "pbw", 0, 100, 1, knob);
+      pick(ep, "High cut freq", "paf", ["5 kHz", "10 kHz", "20 kHz"]);
+      sl(ep, "High cut", i, "pha", 0, 100, 1, off);
+      const eb = grp("eqm", [2]);
+      pick(eb, "Low cut", "bhp", ["Off", "50 Hz", "80 Hz", "160 Hz", "300 Hz"]);
+      pick(eb, "Low freq", "blf", ["35 Hz", "60 Hz", "110 Hz", "220 Hz"]);
+      sl(eb, "Low", i, "blg", -1600, 1600, 50, db);
+      pick(eb, "Mid freq", "bmf", ["360 Hz", "700 Hz", "1.6 kHz", "3.2 kHz", "4.8 kHz", "7.2 kHz"]);
+      sl(eb, "Mid", i, "bmg", -1800, 1800, 50, db);
+      sl(eb, "High 12 kHz", i, "bhg", -1600, 1600, 50, db);
+
+      h3(b, "Compressor");
+      seg("ctype", [["Clean", "Neutral compressor with all controls"], ["Opto", "Slow and smooth, like a classic optical tube compressor"],
+                    ["FET", "Very fast with more bite, like a classic FET compressor"]]);
+      sw(b, "Compressor", () => fx.in[i].comp, v => key(i, "comp", v, true));
+      const cc = grp("ctype", [0]), co = grp("ctype", [1]), cf = grp("ctype", [2]);
+      sl(cc, "Threshold", i, "thr", -6000, 0, 50, db);
+      sl(cc, "Ratio", i, "ratio", 100, 2000, 10, v => (v / 100).toFixed(1) + " : 1", true);
+      sl(cc, "Attack", i, "att", 1, 2000, 1, v => (v / 10).toFixed(1) + " ms", true);
+      sl(cc, "Release", i, "rel", 10, 2000, 5, v => v + " ms", true);
+      sl(cc, "Make-up", i, "mk", 0, 2400, 50, db);
+      sl(co, "Peak reduction", i, "opr", 0, 100, 1, v => v);
+      sl(co, "Gain", i, "ogn", 0, 2400, 50, db);
+      sl(cf, "Input", i, "ain", 0, 4000, 50, db);
+      sl(cf, "Output", i, "aout", -4000, 1000, 50, db);
+      pick(cf, "Ratio", "arat", ["4 : 1", "8 : 1", "12 : 1", "20 : 1"]);
+      sl(cf, "Attack", i, "aatt", 1, 7, 1, v => v + ["", " (slow)", "", "", "", "", "", " (fast)"][v]);
+      sl(cf, "Release", i, "arel", 1, 7, 1, v => v + ["", " (slow)", "", "", "", "", "", " (fast)"][v]);
+      const bar = document.createElement("div"); bar.className = "bar gr"; bar.innerHTML = `<i id="fxGr${i}"></i>`;
+      const gv = document.createElement("span"); gv.className = "val"; gv.id = "fxGv" + i; gv.textContent = "-";
+      row(b, "Reduction", bar, gv);
+      h3(b, "Drive");
+      pick(b, "Character", "dch", ["FET (3rd harmonic)", "Tube (2nd harmonic)"]);
+      sl(b, "Drive", i, "drv", 0, 100, 1, v => v ? v + " %" : "Off");
+    }
+    window.addEventListener("resize", () => { draw(0); draw(1); });
+    show(false);                                 /* controls appear once the firmware answers @fx */
+  }
+  return {
+    build, redraw() { draw(0); draw(1); }, get state() { return fx; },
+    reset() { fx = null; show(false); },
+    onJson(o) {
+      if (fx && performance.now() < busy) {      /* local edit in flight: fetch again later */
+        if (!refetch) { refetch = true; setTimeout(() => { refetch = false; send("fx"); }, 1300); }
+        return;
+      }
+      fx = o;
+      fx.in.forEach(p => { for (const k in X0) if (!(k in p)) p[k] = X0[k]; });   /* firmware from before the models */
+      show(true); refresh();
+    },
+    meters(gr) {                                 /* gain reduction, 0.1 dB; full bar = 24 dB */
+      if (!gr || !fx) return;
+      for (let i = 0; i < 2; i++) { $("fxGr" + i).style.width = Math.min(100, gr[i] / 2.4) + "%"; $("fxGv" + i).textContent = (gr[i] ? "-" : "") + (gr[i] / 10).toFixed(1) + " dB"; }
+    },
+    restore(o) {
+      if (!fx || !o || !Array.isArray(o.in)) return 0;
+      o.in.slice(0, 2).forEach((p, i) => { if (Array.isArray(p.b)) { apply(i, p); key(i, "on", p.on ? 1 : 0, true); } });
+      send(`fxs 0 cap ${o.cap ? 1 : 0}`); send(`fxs 0 master ${o.on ? 1 : 0}`);
+      setTimeout(() => send("fx"), 1400);
+      return 78;
+    },
+  };
+})();
+
 /* ---------------- backup / restore / update ---------------- */
 function backup() {
   if (!st) return;
   const o = { device: "audio-interface", version: 2, saved: new Date().toISOString(), settings: {} };
   for (const k of BACKUP_KEYS) o.settings[k] = st[k];
+  if (FX.state) o.fx = FX.state;                 /* input effects */
   if (PEQ.sets) o.peq = PEQ.sets;               /* parametric EQ (both sets; presets stay on the device) */
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(o, null, 2)], { type: "application/json" }));
@@ -1730,7 +2013,8 @@ async function restore(file) {
   for (const k of LINKS) if (k in s) put(k, s[k]);
   for (const l of lines) send(l);
   const nq = o.peq ? PEQ.restore(o.peq) : 0;
-  toast(`Restored ${lines.length + nq} values`);
+  const nf = o.fx ? FX.restore(o.fx) : 0;
+  toast(`Restored ${lines.length + nq + nf} values`);
   setTimeout(getAll, 400);
 }
 async function updateMode() {
@@ -1743,6 +2027,7 @@ async function updateMode() {
 
 /* ---------------- wiring ---------------- */
 build();
+FX.build();
 PEQ.init();
 applyTips();
 document.querySelectorAll("#nav button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
