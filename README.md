@@ -21,7 +21,7 @@ and a **Raspberry Pi RP2354** that handles the audio I/O and DSP.
 -Youtube-
 
 
-3D pronted case
+3D printed case
 ![Front](Pictures/1795944679656.jpg)
 ![Front2](Pictures/1795944679680.jpg)
 ![Back](Pictures/1795946526664.jpg)
