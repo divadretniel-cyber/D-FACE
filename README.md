@@ -9,6 +9,8 @@ and a **Raspberry Pi RP2354** that handles the audio I/O and DSP.
 - USB Audio Class 2, 8 × 8 channels at 48 or 96 kHz (class compliant, no driver on Windows 10+), plus a USB serial console
 - Line outputs, headphones, 2 mic/line inputs with gain, pad and phantom power, 4 × AES3 outputs
 - Routing, output filters, parametric EQ with presets, direct monitor, loudness meter
+- Recording DSP: low cut, EQ (clean, passive, British), compressor (clean, opto, FET) and drive on the direct monitor,
+  with no added latency
 - Front panel: 1.69" display with rotary encoder menu, LED VU meters / visualizer, real-time analyzer
 - Browser settings page (`settings.html`, Web Serial) and browser firmware updater (`updater.html`)
 - Ethernet AES67 / RAVENNA (8 channels each way at 100 Mbit/s, PTP slave or master, NMOS discovery): experimental
