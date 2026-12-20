@@ -349,7 +349,17 @@ static uint32_t http_rx(tcp_conn_t *c, const uint8_t *req, uint32_t len)
     if (!hend) return len >= TCP_REQ_MAX ? len : 0;
     uint32_t clen = 0;
     for (uint32_t i = 0; i + 15 < hend; i++)
-        if ((r[i] == 'C' || r[i] == 'c') && !strncasecmp(r + i, "Content-Length:", 15)) { clen = (uint32_t)atoi(r + i + 15); break; }
+        if ((r[i] == 'C' || r[i] == 'c') && !strncasecmp(r + i, "Content-Length:", 15))
+        {
+            /* digits only: a negative or huge value must not wrap the completeness check below */
+            const char *p = r + i + 15;
+            while (*p == ' ' || *p == '\t') p++;
+            if (*p < '0' || *p > '9') { json(c, 400, "{\"code\":400,\"error\":\"bad Content-Length\",\"debug\":null}"); return len; }
+            while (*p >= '0' && *p <= '9' && clen <= TCP_REQ_MAX) clen = clen * 10u + (uint32_t)(*p++ - '0');
+            break;
+        }
+    if (clen > TCP_REQ_MAX - hend)                                    /* can never fit in the request buffer */
+    { json(c, 400, "{\"code\":400,\"error\":\"request too big\",\"debug\":null}"); return len; }
     if (hend + clen > len) return len >= TCP_REQ_MAX ? len : 0;       /* body not complete yet */
 
     char method[8], path[128];
