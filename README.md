@@ -7,7 +7,8 @@
 and a **Raspberry Pi RP2354** that handles the audio I/O and DSP.
 
 - USB Audio Class 2, 8 × 8 channels at 48 or 96 kHz (class compliant, no driver on Windows 10+), plus a USB serial console
-- Line outputs, headphones, 2 mic/line inputs with gain, pad and phantom power, 4 × AES3 outputs
+- Line outputs, headphones, 2 mic/line inputs with gain and phantom power, 4 × AES3 outputs
+- One mic gain control from 0 to +71.5 dB: the pad switches in automatically, so the input never clips before the meter shows it
 - Routing, output filters, parametric EQ with presets, direct monitor, loudness meter
 - Recording DSP: low cut, EQ (clean, passive, British), compressor (clean, opto, FET) and drive on the direct monitor,
   with no added latency
