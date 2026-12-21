@@ -293,10 +293,30 @@ static const char *vol_text(int v, char *buf, int unit)      /* "-12.5 dB" / "0.
 
 /* ======================= LEDs: chain C as a volume display ======================= */
 static int s_in_48v[2];
-/* input settings (menu below). Gain = NJW volume in half-dB. */
-#define GAIN_MIN  (-120)           /* half-dB: -60 dB */
-#define GAIN_MAX  (63)             /* +31.5 dB */
-static int s_in_src[2] = { 1, 1 }, s_in_gain[2], s_in_pad[2];
+/* input settings (menu below), gains in half-dB as shown to the user.
+ * Mic: one total gain = mic preamp + NJW1195 volume. The preamp (OPA1656, non-inverting, 22k/220R)
+ * has 40 dB; the "pad" relay K11/K10 puts 220R across the 22k feedback resistor -> 1.99x = 6 dB.
+ * The relay is no user setting any more: it is chosen from the total gain (input_apply).
+ * Hi-Z: NJW volume after the unity buffer.
+ * The NJW is never set below NJW_FLOOR: the stage in front of it (NJW input / preamp on +-5 V,
+ * about 2.5-3 Vrms per leg) clips at about 5 Vrms differential, the ADC is full scale at 2 Vrms
+ * differential -> below about -8 dB the analog stage clipped before the level meter showed it. */
+#define NJW_FLOOR   (-12)                      /* -6 dB */
+#define NJW_TOP     (63)                       /* +31.5 dB */
+#define PRE_HI      (80)                       /* preamp 40 dB (pad off) */
+#define PRE_LO      (12)                       /* preamp 6 dB (pad on, 34 dB less) */
+#define MIC_MIN     (PRE_LO + NJW_FLOOR)       /* 0 dB */
+#define MIC_MAX     (PRE_HI + NJW_TOP)         /* +71.5 dB */
+#define PAD_ON_BELOW (PRE_HI + NJW_FLOOR)      /* pad needed below +34 dB */
+#define PAD_OFF_AT  (PAD_ON_BELOW + 4)         /* pad off again from +36 dB (hysteresis: no relay chatter) */
+#define HIZ_MIN     NJW_FLOOR
+#define HIZ_MAX     NJW_TOP
+static int clampi(int v, int lo, int hi);
+static int s_in_src[2] = { 1, 1 }, s_mic_gain[2] = { PRE_HI, PRE_HI }, s_hiz_gain[2], s_in_pad[2];
+static int  in_gain(int in)     { return s_in_src[in] == 2 ? s_hiz_gain[in] : s_mic_gain[in]; }
+static int  in_gain_min(int in) { return s_in_src[in] == 2 ? HIZ_MIN : MIC_MIN; }
+static int  in_gain_max(int in) { return s_in_src[in] == 2 ? HIZ_MAX : MIC_MAX; }
+static int  in_njw(int in)      { return s_in_src[in] == 2 ? s_hiz_gain[in] : s_mic_gain[in] - (s_in_pad[in] ? PRE_LO : PRE_HI); }
 static int s_out_route[8];                     /* routing (menu below) */
 static uint32_t s_pol;                         /* polarity invert: bit = filter set (Line 1-6, Phones L/R, AES 1-4) */
 #define FLT_SETS    12                         /* filters: Line 1-6, Phones L/R, AES 1-4 */
@@ -486,8 +506,8 @@ static const char *color_text(int c, char *buf)
 
 static int gain_leds(int in)                   /* gain bar length, 0..LED_PER_CHAIN */
 {
-    int span = GAIN_MAX - GAIN_MIN;
-    return ((s_in_gain[in] - GAIN_MIN) * LED_PER_CHAIN + span / 2) / span;
+    int lo = in_gain_min(in), span = in_gain_max(in) - lo;
+    return ((in_gain(in) - lo) * LED_PER_CHAIN + span / 2) / span;
 }
 
 /* Background of one VU chain: phantom glow + gain bar, added. Every LED of a zone (gain bar /
@@ -720,8 +740,7 @@ static void draw_input_info(int ch)
     Lcd_Rect(x, y, LEVEL_X - x, font27.height, COL_BG);
     x = draw_text(&font27, x, y, ch ? "2" : "1", COL_LABEL, COL_BG) + 12;
     x = draw_text(&font27, x, y, s_in_src[ch] == 2 ? "Hi-Z" : "Mic", COL_TITLE, COL_BG) + 10;
-    if (s_in_48v[ch]) x = draw_text(&font27, x, y, "48V", COL_CLIP, COL_BG) + 6;
-    if (s_in_pad[ch]) draw_text(&font27, x, y, "Pad", COL_TITLE, COL_BG);
+    if (s_in_48v[ch]) draw_text(&font27, x, y, "48V", COL_CLIP, COL_BG);
     s_lvl_text[ch][0] = 0;                     /* force the level field too */
 }
 
@@ -796,10 +815,10 @@ static void draw_inputs_page(void)
     for (int ch = 0; ch < 2; ch++) { draw_input_info(ch); draw_input_level(ch); }
 }
 
-/* ======================= input settings (gain / source / pad / phantom) ======================= */
-/* Input 1 = NJW1195 channel B, input 2 = channel A. Gain = NJW volume in 0.5 dB steps (after
- * the fixed 40 dB mic preamp / unity Hi-Z buffer), GAIN_MIN..GAIN_MAX = -60..+31.5 dB.
- * Defaults at boot: Mic, 0 dB, pad off, phantom off. */
+/* ======================= input settings (gain / source / phantom) ======================= */
+/* Input 1 = NJW1195 channel B, input 2 = channel A. Gain in 0.5 dB steps: Mic 0..+71.5 dB total
+ * (preamp + NJW, pad relay automatic), Hi-Z -6..+31.5 dB (NJW). Defaults: Mic +40 dB, Hi-Z 0 dB,
+ * phantom off. */
 static void settings_store(void)
 {
     app_settings_t a;
@@ -859,8 +878,10 @@ static void settings_store(void)
     for (int i = 0; i < 2; i++)
     {
         a.in_src[i] = (uint8_t)s_in_src[i];
-        a.in_gain[i] = (int8_t)s_in_gain[i];
+        a.in_gain[i] = (int8_t)in_njw(i);         /* hardware state, as older firmware stored it */
         a.in_pad[i] = (uint8_t)s_in_pad[i];
+        a.mic_gain[i] = (uint8_t)s_mic_gain[i];
+        a.hiz_gain[i] = (uint8_t)(s_hiz_gain[i] + 128);
         a.in_48v[i] = (uint8_t)s_in_48v[i];
     }
     Settings_Save(&a);
@@ -869,17 +890,31 @@ static void settings_store(void)
 static void mark_dirty(void) { s_dirty = 1; s_dirty_at = s_now; s_rev++; }
 void Ui_BumpRev(void) { s_rev++; }               /* peq.c: EQ changed (saved there) */
 
+static void input_set_pad(int in, int on)
+{
+    s_in_pad[in] = on;
+    Board_RelaySet(in ? RELAY_PAD2 : RELAY_PAD1, on ? PAD_ON_LEVEL : !PAD_ON_LEVEL);   /* 25-50 ms */
+}
+
+/* Source + gain to the hardware. Mic: the pad relay follows the total gain (on below +34 dB, off
+ * from +36 dB, in between it stays). A relay change is done with the NJW muted, so the gain step
+ * of the preamp makes no thump; the total gain stays the same. Hi-Z leaves the relay alone. */
 static void input_apply(int in)
 {
     char ch = in ? 'A' : 'B';
     Njw_Select(ch, s_in_src[in]);
-    Njw_Volume(ch, s_in_gain[in]);
-}
-
-static void input_set_pad(int in, int on)
-{
-    s_in_pad[in] = on;
-    Board_RelaySet(in ? RELAY_PAD2 : RELAY_PAD1, on ? PAD_ON_LEVEL : !PAD_ON_LEVEL);
+    if (s_in_src[in] == 1)
+    {
+        int g = s_mic_gain[in];
+        int pad = g < PAD_ON_BELOW ? 1 : g >= PAD_OFF_AT ? 0 : s_in_pad[in];
+        if (pad != s_in_pad[in])
+        {
+            Njw_Volume(ch, -999);                  /* mute */
+            input_set_pad(in, pad);
+            Delay_Ms(5);                           /* contacts settled */
+        }
+    }
+    Njw_Volume(ch, in_njw(in));
 }
 
 static void xlr_apply(int k)
@@ -1064,8 +1099,8 @@ static int *led_pct_ptr(int item)                       /* 0..100 % setting of a
         default:             return 0;
     }
 }
-enum { IN_SOURCE, IN_GAIN, IN_PAD, IN_PHANTOM, IN_BACK, IN_COUNT };
-static const char *const INPUT_ROWS[IN_COUNT] = { "Source", "Gain", "Pad", "Phantom", "< Back" };
+enum { IN_SOURCE, IN_GAIN, IN_PHANTOM, IN_BACK, IN_COUNT };
+static const char *const INPUT_ROWS[IN_COUNT] = { "Source", "Gain", "Phantom", "< Back" };
 #define DESIGN_ROWS (THEME_COUNT + 1)          /* themes + "< Back" */
 enum { INL_IN1, INL_IN2, INL_FX, INL_BACK, INL_COUNT };
 static const char *const INLIST_ROWS[INL_COUNT] = { "Input 1", "Input 2", "Effects", "< Back" };
@@ -1206,11 +1241,10 @@ static const char *list_value(int i, char *buf)
         case IN_SOURCE: return s_in_src[s_input] == 2 ? "Hi-Z" : "Mic";
         case IN_GAIN:
         {
-            int g = s_in_gain[s_input], a = g < 0 ? -g : g;
+            int g = in_gain(s_input), a = g < 0 ? -g : g;
             snprintf(buf, 16, "%s%d.%d dB", g < 0 ? "-" : g > 0 ? "+" : "", a / 2, (a & 1) ? 5 : 0);
             return buf;
         }
-        case IN_PAD: return s_in_pad[s_input] ? "On" : "Off";
         case IN_PHANTOM: return s_in_48v[s_input] ? "48V" : "Off";
         default: return "";
     }
@@ -1723,15 +1757,21 @@ void Ui_Init(void)
         for (int i = 0; i < 2; i++)
         {
             s_in_src[i] = (a.in_src[i] == 2) ? 2 : 1;
-            s_in_gain[i] = (a.in_gain[i] >= GAIN_MIN && a.in_gain[i] <= GAIN_MAX) ? a.in_gain[i] : 0;
-            s_in_pad[i] = a.in_pad[i] ? 1 : 0;
+            int njw = (a.in_gain[i] >= -120 && a.in_gain[i] <= NJW_TOP) ? a.in_gain[i] : 0;
+            int h = (int)a.hiz_gain[i] - 128;
+            s_in_pad[i] = a.in_pad[i] == 1;
+            if (a.mic_gain[i] >= MIC_MIN && a.mic_gain[i] <= MIC_MAX) s_mic_gain[i] = a.mic_gain[i];
+            else s_mic_gain[i] = s_in_src[i] == 1                    /* older: NJW + pad -> the same total */
+                ? clampi(njw + (s_in_pad[i] ? PRE_LO : PRE_HI), MIC_MIN, MIC_MAX) : PRE_HI;
+            if (a.hiz_gain[i] != 0xFF && h >= HIZ_MIN && h <= HIZ_MAX) s_hiz_gain[i] = h;
+            else s_hiz_gain[i] = s_in_src[i] == 2 ? clampi(njw, HIZ_MIN, HIZ_MAX) : 0;
         }
     }
     vis_coeffs();
     for (int in = 0; in < 2; in++)                 /* defined state: the pad relays are latching */
     {
+        input_set_pad(in, s_in_pad[in]);           /* as saved; input_apply switches it if the gain needs */
         input_apply(in);
-        input_set_pad(in, s_in_pad[in]);
         input_set_48v(in, loaded && a.in_48v[in] == 1);   /* phantom restored as saved */
     }
     for (int k = 0; k < XLR_COUNT; k++) xlr_apply(k);   /* defined state: the SW_OUT relays are latching */
@@ -1856,18 +1896,16 @@ static void input_edit(int steps, uint32_t dt)
         case IN_SOURCE:
             s_in_src[in] = (s_in_src[in] == 1) ? 2 : 1;
             input_apply(in);
+            if (s_page == PAGE_INPUT) draw_list_row(IN_GAIN, 1);   /* each source has its own gain */
             break;
         case IN_GAIN:
         {
             int mult = dt < 25u ? 8 : dt < 40u ? 4 : dt < 90u ? 2 : 1;   /* fast turn = bigger steps */
-            int g = s_in_gain[in] + steps * mult;
-            if (g < GAIN_MIN) g = GAIN_MIN;
-            if (g > GAIN_MAX) g = GAIN_MAX;
-            s_in_gain[in] = g;
+            int g = clampi(in_gain(in) + steps * mult, in_gain_min(in), in_gain_max(in));
+            if (s_in_src[in] == 2) s_hiz_gain[in] = g; else s_mic_gain[in] = g;
             input_apply(in);
             break;
         }
-        case IN_PAD: input_set_pad(in, !s_in_pad[in]); break;
         case IN_PHANTOM: input_set_48v(in, !s_in_48v[in]); break;
     }
     mark_dirty();
@@ -2464,7 +2502,7 @@ int Ui_WebGet(char *b, int n)
     JA("mon_amt", s_mon_amt, MON_OUTS); JA("mon_src", s_mon_src, MON_OUTS);
     J("\"net_rate\":%d,", s_net96);
     JA("out_trim", s_out_trim, TRIM_OUTS);
-    JA("in_src", s_in_src, 2); JA("in_gain", s_in_gain, 2); JA("in_pad", s_in_pad, 2); JA("in_48v", s_in_48v, 2);
+    JA("in_src", s_in_src, 2); JA("mic_gain", s_mic_gain, 2); JA("hiz_gain", s_hiz_gain, 2); JA("in_pad", s_in_pad, 2); JA("in_48v", s_in_48v, 2);
     JA("route", s_out_route, ROUTE_OUTS); JA("xlr", s_xlr, XLR_COUNT);
     J("\"flt\":[");
     for (int i = 0; i < FLT_SETS; i++) J(i ? ",[%d,%d,%d,%d]" : "[%d,%d,%d,%d]", s_flt[i][0], s_flt[i][1], s_flt[i][2], s_flt[i][3]);
@@ -2554,12 +2592,12 @@ int Ui_WebSet(const char *k, int na, const int *a)
             }
         s_mon_link = nl;
     }
-    else if (IS("in_src") || IS("in_gain") || IS("in_pad") || IS("in_48v"))
+    else if (IS("in_src") || IS("mic_gain") || IS("hiz_gain") || IS("in_48v"))
     {
         if (i < 0 || i > 1) return -2;
         if (IS("in_src")) { s_in_src[i] = v == 2 ? 2 : 1; input_apply(i); }
-        else if (IS("in_gain")) { s_in_gain[i] = clampi(v, GAIN_MIN, GAIN_MAX); input_apply(i); }
-        else if (IS("in_pad")) input_set_pad(i, v != 0);
+        else if (IS("mic_gain")) { s_mic_gain[i] = clampi(v, MIC_MIN, MIC_MAX); input_apply(i); }
+        else if (IS("hiz_gain")) { s_hiz_gain[i] = clampi(v, HIZ_MIN, HIZ_MAX); input_apply(i); }
         else input_set_48v(i, v != 0);                          /* the page asks for confirmation */
     }
     else if (IS("route")) { if (i < 0 || i >= ROUTE_OUTS) return -2; s_out_route[i] = clampi(v, 0, ROUTE_MAX); }
@@ -2626,7 +2664,7 @@ int Ui_WebSet(const char *k, int na, const int *a)
     if (IS("theme") || IS("flip")) w = WR_ALL;                   /* whole screen redrawn */
     else if (IS("vol_line")) w |= WR_VOL;
     else if (IS("vol_hp")) w |= WR_PHONES;
-    else if (IS("in_src") || IS("in_pad") || IS("in_48v")) w |= WR_INPUTS;   /* gain: not on the Recording page */
+    else if (IS("in_src") || IS("in_48v")) w |= WR_INPUTS;   /* gain: not on the Recording page */
     else if ((IS("vu_col") && i == 2) || IS("rta_peak") || IS("rta_fine")) w |= WR_RTA;
 #undef IS
     mark_dirty();

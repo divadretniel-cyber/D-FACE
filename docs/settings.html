@@ -63,6 +63,7 @@
   .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 0 0 10px; }
   .card h3 { font-size: 12px; color: var(--dim); margin: 14px 0 6px; font-weight: 600; }
   .row { display: grid; grid-template-columns: 130px 1fr 78px; gap: 10px; align-items: center; min-height: 32px; }
+  .row[hidden] { display: none; }
   .row label { color: var(--dim); }
   .row .val { text-align: right; font-variant-numeric: tabular-nums; }
   input[type=range] { width: 100%; accent-color: var(--acc); }
@@ -406,7 +407,7 @@ const MON_OUTS = OUTS.concat(["AES 1","AES 2","AES 3","AES 4"]);
 const XLR_MODES = ["Line","AES 1/2","AES 3/4","AES 5/6","AES 7/8"];
 const SLOPES = ["Off","6 dB","12 dB","24 dB"];
 const VOL_MUTE = -161;
-const BACKUP_KEYS = ["theme","vol_line","vol_hp","out_trim","mon_amt","mon_src","mon_link","net_rate","in_src","in_gain","in_pad","in_48v","route","pol","xlr",
+const BACKUP_KEYS = ["theme","vol_line","vol_hp","out_trim","mon_amt","mon_src","mon_link","net_rate","in_src","mic_gain","hiz_gain","in_48v","route","pol","xlr",
   "flt","flt_link","flip","rta_fine","rta_agc","rta_head","ss_on","ss_delay","rta_peak","rta_src","led_bright","led_speed","ph_color","ph_level","ph_pulse","gain_color",
   "gain_level","overlap","vis_range","vis_fall","vis_agc","vis_head","vis_weight","vis_peak","vu_col"];
 
@@ -655,9 +656,12 @@ function build() {
     const m = document.createElement("div"); m.className = "row";
     m.innerHTML = `<label>Level</label><div class="bar"><i id="ii${i}"></i><b id="ip${i}"></b></div><span class="val" id="iv${i}">-</span>`;
     inp.append(m);
-    select(inp, "Source", "in_src", [i], ["", "Mic", "Hi-Z"]);
-    slider(inp, "Gain", "in_gain", [i], -120, 63, 1, fmtGain);
-    toggle(inp, "Pad", "in_pad", [i], { names: ["Off", "On"] });
+    select(inp, "Source", "in_src", [i], ["", "Mic", "Hi-Z"], () => render());   /* shows that source's gain */
+    /* one gain per source; Mic = preamp + volume, the pad relay is switched by the device */
+    const gm = slider(inp, "Gain", "mic_gain", [i], 0, 143, 1, fmtGain).parentElement;
+    const gh = slider(inp, "Gain", "hiz_gain", [i], -12, 63, 1, fmtGain).parentElement;
+    gm.title = "Microphone gain 0 to +71.5 dB. The input pad is switched automatically (on below +34 dB).";
+    ctls.push({ el: gm, update: () => { const hz = getVal("in_src", [i]) === 2; gm.hidden = hz; gh.hidden = !hz; } });
     toggle(inp, "48 V phantom", "in_48v", [i], { red: true, names: ["Off", "ON"],
       confirm: `Switch 48 V phantom power ON for input ${i + 1}?\n\nOnly for condenser / phantom-powered sources. ` +
                `Ribbon microphones and unbalanced sources can be damaged.` });
@@ -2002,6 +2006,11 @@ async function restore(file) {
     if ("ph_color" in s) s.ph_color = pal(s.ph_color);
     if ("gain_color" in s) s.gain_color = pal(s.gain_color);
     if (s.vu_col) s.vu_col.forEach(c => { c[0] = pal(c[0]); c[1] = pal(c[1]); });
+  }
+  if (!("mic_gain" in s) && Array.isArray(s.in_gain)) {        /* before 0.11.0: volume + pad */
+    const src = s.in_src || [1, 1], pad = s.in_pad || [0, 0], cl = (v, a, b) => Math.min(b, Math.max(a, v));
+    s.mic_gain = s.in_gain.map((g, i) => src[i] === 2 ? 80 : cl(g + (pad[i] ? 12 : 80), 0, 143));
+    s.hiz_gain = s.in_gain.map((g, i) => src[i] === 2 ? cl(g, -12, 63) : 0);
   }
   if (s.in_48v && s.in_48v.some(v => v) && !confirm("The backup switches 48 V phantom power ON for at least one input. Apply that too?"))
     s.in_48v = [0, 0];

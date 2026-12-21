@@ -12,8 +12,8 @@ typedef struct
     uint8_t theme;
     uint8_t led_level;
     uint8_t in_src[2];        /* 1 = Mic, 2 = Hi-Z */
-    int8_t  in_gain[2];       /* half-dB */
-    uint8_t in_pad[2];
+    int8_t  in_gain[2];       /* NJW volume, half-dB (hardware state; the user gains are mic_gain/hiz_gain) */
+    uint8_t in_pad[2];        /* pad relay state (automatic since 0.11.0) */
     uint8_t in_48v[2];        /* saved and restored at power-up */
     uint8_t led_bright;       /* % (added later: 0xFF in older records -> default) */
     uint8_t led_speed;        /* LED VU fall speed 0..2 (added later, same rule) */
@@ -63,6 +63,8 @@ typedef struct
     uint8_t rta_head;         /* RTA headroom above the loudest band, dB 0..24 (0xFF older -> 6) */
     uint8_t pol[2];           /* polarity invert, 12-bit mask lo/hi: bit 0..7 Line 1-6 / Phones L/R, 8..11 AES 1-4
                                * (hi byte 0xFF older -> none) */
+    uint8_t mic_gain[2];      /* Mic total gain (preamp + NJW, pad automatic), half-dB 0..143 (0xFF older -> from in_gain/in_pad) */
+    uint8_t hiz_gain[2];      /* Hi-Z gain, half-dB + 128, -12..63 (0xFF older -> from in_gain or 0 dB) */
 } app_settings_t;
 
 int  Settings_Load(app_settings_t *s);        /* 0 = found */
