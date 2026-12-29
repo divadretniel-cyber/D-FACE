@@ -250,6 +250,13 @@ static int s_vol_sent_line = 1, s_vol_sent_hp = 1;            /* 1 = not sent ye
 #define MON_OUTS 12
 static int s_mon_amt[MON_OUTS], s_mon_src[MON_OUTS];
 static int s_net96;                              /* network-audio sample rate 96 kHz (else 48 kHz) */
+/* IPv4 address (2026-12-29): automatic (DHCP, link-local fallback) or static; web page only,
+ * the V5F applies it (SHM.net_st_*). Host order, mask as a netmask. */
+static int s_ip_static;
+static uint32_t s_ip_addr, s_ip_mask = 0xFFFFFF00u, s_ip_gw;
+/* network receive stream (2026-12-29): "" automatic, "-" off, else a session name (SHM.rx_want) */
+static char s_rx_want[32];
+static uint32_t s_rx_seq = 1;                     /* bumped per change; SHM.rx_want_seq follows */
 static uint32_t s_mon_dirty = 0xFFFu;                       /* outputs still to send to the RP */
 /* output level trim (before the main volume): Line 1-6, AES 1-4, in 0.5 dB steps. The RP applies it
  * in the DAC attenuator / AES gain together with the volume (total capped at 0 dB). */
@@ -873,6 +880,12 @@ static void settings_store(void)
     a.mon_mask[0] = a.mon_mask[1] = 0;
     a.mon_ver = 1;
     a.net_rate = (uint8_t)s_net96;
+    a.ip_ver = 1;
+    a.ip_mode = (uint8_t)s_ip_static;
+    a.ip_pfx = (uint8_t)__builtin_popcount(s_ip_mask);
+    a.rx_ver = 1;
+    memcpy(a.rx_want, s_rx_want, sizeof(a.rx_want));
+    for (int b = 0; b < 4; b++) { a.ip_addr[b] = (uint8_t)(s_ip_addr >> (24 - 8 * b)); a.ip_gw[b] = (uint8_t)(s_ip_gw >> (24 - 8 * b)); }
     for (int k = 0; k < MON_OUTS; k++) { a.mon_amt[k] = (uint8_t)s_mon_amt[k]; a.mon_src[k] = (uint8_t)s_mon_src[k]; }
     for (int o = 0; o < 8; o++) a.out_route[o] = (uint8_t)s_out_route[o];
     for (int i = 0; i < 2; i++)
@@ -1408,8 +1421,15 @@ static void net_lines_update(void)
     if (!(f & NETF_LINK)) snprintf(b, sizeof(b), "No link");
     else snprintf(b, sizeof(b), "Link %lu Mbit/s", (unsigned long)((f >> 8) & 0xFF));
     net_line(0, b, COL_TITLE);
-    if (ip) snprintf(b, sizeof(b), "%lu.%lu.%lu.%lu", (unsigned long)(ip >> 24), (unsigned long)(ip >> 16 & 255),
-                     (unsigned long)(ip >> 8 & 255), (unsigned long)(ip & 255));
+    if (ip)
+    {
+        static const char *const how[4] = { "", " (DHCP)", " (link-local)", " (static)" };
+        int n = snprintf(b, sizeof(b), "%lu.%lu.%lu.%lu", (unsigned long)(ip >> 24), (unsigned long)(ip >> 16 & 255),
+                         (unsigned long)(ip >> 8 & 255), (unsigned long)(ip & 255));
+        snprintf(b + n, sizeof(b) - n, "%s", how[SHM.net_ip_mode & 3]);
+        if (text_width(&font27, b) > LCD_W - 2 * MARGIN_X && SHM.net_ip_mode == 2) snprintf(b + n, sizeof(b) - n, " (LL)");
+        if (text_width(&font27, b) > LCD_W - 2 * MARGIN_X) b[n] = 0;
+    }
     else snprintf(b, sizeof(b), "No address");
     net_line(1, b, COL_TITLE);
     if (f & NETF_PTP_MASTER) snprintf(b, sizeof(b), "PTP master");
@@ -1739,6 +1759,18 @@ void Ui_Init(void)
             for (int q = 0; q < 8; q++) *cs[q] = a.col_rgb[q][0] << 16 | a.col_rgb[q][1] << 8 | a.col_rgb[q][2];
         }
         s_net96 = a.net_rate == 1;                                               /* 0xFF older -> 48 kHz */
+        if (a.rx_ver == 1)                                                       /* 0xFF older -> automatic */
+        {
+            memcpy(s_rx_want, a.rx_want, sizeof(s_rx_want));
+            s_rx_want[sizeof(s_rx_want) - 1] = 0;
+        }
+        if (a.ip_ver == 1 && a.ip_pfx >= 8 && a.ip_pfx <= 30)                    /* 0xFF older -> automatic */
+        {
+            s_ip_static = a.ip_mode == 1;
+            s_ip_mask = 0xFFFFFFFFu << (32 - a.ip_pfx);
+            s_ip_addr = s_ip_gw = 0;
+            for (int b = 0; b < 4; b++) { s_ip_addr = s_ip_addr << 8 | a.ip_addr[b]; s_ip_gw = s_ip_gw << 8 | a.ip_gw[b]; }
+        }
         if (a.mon_ver == 1)                                                      /* per-output monitor mix */
             for (int k = 0; k < MON_OUTS; k++)
             {
@@ -2394,6 +2426,15 @@ static void src_tick(uint32_t now)
     SHM.audio_src = (uint32_t)s_src;
     s_src_pub = (uint32_t)s_src;
     SHM.net_rate = s_net96 ? 96000u : 48000u;
+    SHM.net_st_ip = s_ip_addr;
+    SHM.net_st_mask = s_ip_mask;
+    SHM.net_st_gw = s_ip_gw;
+    SHM.net_st_mode = s_ip_static ? 2u : 1u;                     /* written last: "published" */
+    if (SHM.rx_want_seq != s_rx_seq)                             /* new choice, or the V5F cleared SHM */
+    {
+        for (int i = 0; i < 32; i++) SHM.rx_want[i] = s_rx_want[i];
+        SHM.rx_want_seq = s_rx_seq;
+    }
     if (!s_paused && !s_volpop && s_page == PAGE_NETWORK && (int32_t)(now - s_net_drawn_at) >= 1000) net_lines_update();
 }
 
@@ -2501,6 +2542,9 @@ int Ui_WebGet(char *b, int n)
       s_vol_line, s_vol_hp);
     JA("mon_amt", s_mon_amt, MON_OUTS); JA("mon_src", s_mon_src, MON_OUTS);
     J("\"net_rate\":%d,", s_net96);
+    J("\"ip_mode\":%d,\"ip_addr\":%lu,\"ip_mask\":%lu,\"ip_gw\":%lu,\"ip_now\":%lu,\"ip_now_mask\":%lu,\"ip_now_mode\":%lu,",
+      s_ip_static, (unsigned long)s_ip_addr, (unsigned long)s_ip_mask, (unsigned long)s_ip_gw,
+      (unsigned long)SHM.net_ip, (unsigned long)SHM.net_mask, (unsigned long)SHM.net_ip_mode);
     JA("out_trim", s_out_trim, TRIM_OUTS);
     JA("in_src", s_in_src, 2); JA("mic_gain", s_mic_gain, 2); JA("hiz_gain", s_hiz_gain, 2); JA("in_pad", s_in_pad, 2); JA("in_48v", s_in_48v, 2);
     JA("route", s_out_route, ROUTE_OUTS); JA("xlr", s_xlr, XLR_COUNT);
@@ -2568,6 +2612,20 @@ int Ui_WebSet(const char *k, int na, const int *a)
     else if (IS("vol_line")) { s_vol_line = clampi(v, VOL_MUTE, 0); volbar_show(0); }
     else if (IS("vol_hp")) { s_vol_hp = clampi(v, VOL_MUTE, 0); volbar_show(1); }
     else if (IS("net_rate")) s_net96 = v != 0;
+    else if (IS("ip_mode")) s_ip_static = v != 0;
+    else if (IS("ip_addr") || IS("ip_gw"))
+    {
+        uint32_t u = (uint32_t)v, a0 = u >> 24;                 /* the console parses it as unsigned 32 bit */
+        int unicast = a0 != 0 && a0 != 127 && a0 < 224;
+        if (IS("ip_addr")) { if (!unicast) return -2; s_ip_addr = u; }
+        else { if (u && !unicast) return -2; s_ip_gw = u; }
+    }
+    else if (IS("ip_mask"))
+    {
+        uint32_t u = (uint32_t)v, h = ~u;
+        if ((h & (h + 1u)) || __builtin_popcount(u) < 8 || __builtin_popcount(u) > 30) return -2;
+        s_ip_mask = u;
+    }
     else if (IS("mon_amt") || IS("mon_src"))
     {
         if (i < 0 || i >= MON_OUTS) return -2;
@@ -2673,6 +2731,52 @@ int Ui_WebSet(const char *k, int na, const int *a)
 }
 
 uint32_t Ui_WebRev(void) { return s_rev; }
+
+void Ui_WebRxWant(const char *name)
+{
+    while (*name == ' ') name++;
+    strncpy(s_rx_want, name, sizeof(s_rx_want) - 1);
+    s_rx_want[sizeof(s_rx_want) - 1] = 0;
+    for (int n = (int)strlen(s_rx_want); n > 0 && (s_rx_want[n - 1] == ' ' || s_rx_want[n - 1] == '\r'); n--) s_rx_want[n - 1] = 0;
+    s_rx_seq++;
+    mark_dirty();
+}
+
+static int jstr(char *b, int n, volatile const char *s, int max)   /* JSON string, escaped */
+{
+    int o = 0;
+    if (o < n) b[o++] = '"';
+    for (int i = 0; i < max && s[i] && o < n - 7; i++)
+    {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '"' || c == '\\') { b[o++] = '\\'; b[o++] = (char)c; }
+        else if (c < 32) o += snprintf(b + o, n - o, "\\u%04x", c);
+        else b[o++] = (char)c;
+    }
+    if (o < n) b[o++] = '"';
+    return o;
+}
+
+/* {"want":"..","rate":48,"active":0|1,"list":[{"n":"..","ch":2,"r":48,"v":3,"on":1},...]} - v: 1 SAP, 2 RAVENNA */
+int Ui_WebRxList(char *b, int n)
+{
+    int o = 0;
+#define J(...) do { if (o < n) o += snprintf(b + o, n - o, __VA_ARGS__); } while (0)
+    J("{\"want\":");
+    o += jstr(b + o, n - o, s_rx_want, 32);
+    J(",\"rate\":%d,\"active\":%d,\"list\":[", s_net96 ? 96 : 48, SHM.audio_src == AUDIO_SRC_AES67);
+    uint32_t cnt = SHM.magic == IPC_MAGIC ? SHM.rxl_n : 0u;
+    if (cnt > 20u) cnt = 20u;
+    for (uint32_t i = 0; i < cnt && o < n - 80; i++)
+    {
+        J(i ? ",{\"n\":" : "{\"n\":");
+        o += jstr(b + o, n - o, SHM.rxl[i].name, 32);
+        J(",\"ch\":%u,\"r\":%u,\"v\":%u,\"on\":%u}", SHM.rxl[i].ch, SHM.rxl[i].rate_k, SHM.rxl[i].via, SHM.rxl[i].flags & 1u);
+    }
+    J("]}");
+#undef J
+    return o < n ? o : -1;
+}
 
 static void web_redraw_tick(uint32_t now)
 {

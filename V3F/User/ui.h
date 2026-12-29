@@ -41,6 +41,8 @@ int      Ui_WebGet(char *buf, int n);                     /* settings as JSON, l
 int      Ui_WebMeters(char *buf, int n);                  /* meters + RTA as JSON */
 int      Ui_WebSet(const char *key, int na, const int *a); /* indices..., value; 0 ok, -1 key, -2 args */
 uint32_t Ui_WebRev(void);
+int      Ui_WebRxList(char *buf, int n);                  /* receivable streams + choice as JSON, length or -1 */
+void     Ui_WebRxWant(const char *name);                  /* "" automatic, "-" off, else a session name */
 
 /* Provided by main.c: request the USB bootloader (bootflag.h) and reset. Does not return. */
 void App_EnterBootloader(void);

@@ -4,6 +4,7 @@
  */
 #include <string.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include "debug.h"
 #include "aes67.h"
 #include "net.h"
@@ -11,6 +12,7 @@
 #include "mclk.h"
 #include "eth.h"
 #include "nmos.h"
+#include "ravc.h"
 #include "usb_dev.h"
 #include "tdm_link.h"
 #include "systime.h"
@@ -18,19 +20,24 @@
 
 #define RTP_PORT     5004
 #define RTP_PT       98
-#define PKT_FRAMES   s_pkt_frames           /* frames per TX packet: 48 / 24 / 12 / 6 (Et<n>) */
+#define PKT_FRAMES   s_pkt_frames           /* frames per TX packet: 48 / 32 / 24 / 16 / 12 / 6 (Et<n>) */
 #define JB_FRAMES    4096u                  /* jitter buffer: 85 ms at 48 kHz (24-bit packed, 96 KB) */
 #define SAP_GROUP    IP4(239, 255, 255, 255)
 #define SAP_PORT     9875
 #define RTSP_PORT    554
-#define NSESS        8
+#define NSESS        20                     /* a Merging Anubis alone announces 12 (SAP + RAVENNA merged) */
+#define VIA_SAP      1u
+#define VIA_RAV      2u                     /* found by mDNS + RTSP DESCRIBE (ravc.c) */
 #define PO_LEAD      (SHM.sample_rate > 48000u ? 96u : 64u)   /* playout: frames ahead of the SAI DMA (1 ms / 1.33 ms) */
 
 typedef struct
 {
     uint8_t  used;
-    uint32_t src_ip;                        /* SAP origin */
-    uint16_t hash;
+    uint8_t  via;                           /* VIA_SAP | VIA_RAV: where the stream was found */
+    uint16_t uid;                           /* entry id (unique while it exists, 0 = none) */
+    uint32_t src_ip;                        /* SAP origin / RAVENNA device */
+    uint16_t hash;                          /* SAP message id hash */
+    uint16_t rhash;                         /* RAVENNA: hash of the mDNS instance name */
     char     name[32];
     uint32_t mcast;
     uint16_t port;
@@ -38,7 +45,7 @@ typedef struct
     uint32_t rate;
     uint32_t ts_off;                        /* a=mediaclk:direct= */
     uint16_t ptime_us;
-    uint32_t t_last;
+    uint32_t t_last;                        /* last SAP announcement */
 } sess_t;
 
 static uint8_t  s_active;
@@ -50,7 +57,7 @@ static uint16_t s_seq;
 static uint64_t s_tx_next;
 static uint8_t  s_tx_on;
 static uint32_t s_tx_pkts, s_tx_drop, s_tx_resync;
-static char     s_sdp[720];
+static char     s_sdp[800];
 static uint32_t s_sdp_seq, s_sdp_ver, s_sdp_key_ip, s_sdp_key_gm, s_sdp_key_rate;
 static uint32_t s_pkt_frames = 48, s_sdp_key_pkt;
 static uint8_t  s_tx_ch = 8;             /* 8 at 100 Mbit/s, 2 (inputs 1/2) on a 10 Mbit/s link */
@@ -58,8 +65,9 @@ static uint16_t s_sap_hash;
 static uint32_t s_t_sap;
 static uint8_t  s_sap_n;
 
-/* ---- sessions (SAP) ---- */
+/* ---- sessions (SAP + RAVENNA) ---- */
 static sess_t   s_sess[NSESS];
+static uint16_t s_uid_next = 1;
 
 /* ---- RX ---- */
 static sess_t   s_rxs;
@@ -120,7 +128,7 @@ static void sdp_build(void)
     uint32_t rate = SHM.sample_rate;
     char pt[12];                                    /* packet time in ms, e.g. "1", "0.25", "0.125" */
     {
-        uint32_t us = PKT_FRAMES * 1000000u / rate;
+        uint32_t us = (PKT_FRAMES * 1000000u + rate / 2u) / rate;   /* 32 frames at 48k: 666.7 -> "0.667" */
         if (us % 1000u == 0) snprintf(pt, sizeof(pt), "%lu", (unsigned long)(us / 1000u));
         else if (us % 100u == 0) snprintf(pt, sizeof(pt), "%lu.%lu", (unsigned long)(us / 1000u), (unsigned long)(us % 1000u / 100u));
         else if (us % 10u == 0) snprintf(pt, sizeof(pt), "%lu.%02lu", (unsigned long)(us / 1000u), (unsigned long)(us % 1000u / 10u));
@@ -134,6 +142,7 @@ static void sdp_build(void)
              "s=%s\r\n"
              "c=IN IP4 %s/15\r\n"
              "t=0 0\r\n"
+             "a=source-filter: incl IN IP4 %s %s\r\n"
              "a=clock-domain:PTPv2 %u\r\n"
              "m=audio %u RTP/AVP %u\r\n"
              "i=%s\r\n"
@@ -146,7 +155,7 @@ static void sdp_build(void)
              "a=ts-refclk:ptp=IEEE1588-2008:%02X-%02X-%02X-%02X-%02X-%02X-%02X-%02X:%u\r\n"
              "a=recvonly\r\n",
              (unsigned long)sid, (unsigned long)s_sdp_ver, Net_IpStr(g_net.ip), s_tx_name,
-             Net_IpStr(s_tx_group), Ptp_Domain(), RTP_PORT, RTP_PT, s_tx_ch == 8 ? "In 1, In 2, Line 1-6" : "In 1, In 2",
+             Net_IpStr(s_tx_group), Net_IpStr(s_tx_group), Net_IpStr(g_net.ip), Ptp_Domain(), RTP_PORT, RTP_PT, s_tx_ch == 8 ? "In 1, In 2, Line 1-6" : "In 1, In 2",
              RTP_PT, (unsigned long)rate, s_tx_ch, PKT_FRAMES,
              pt, pt, gm[0], gm[1], gm[2], gm[3], gm[4], gm[5], gm[6], gm[7], Ptp_Domain());
     s_sdp_seq++;
@@ -232,6 +241,44 @@ static int sdp_parse(const char *t, uint32_t len, sess_t *d)
     return saw_audio && rtpmap && d->bps && d->mcast && d->ch && d->rate;
 }
 
+/* ================================================================== session table */
+static const char *via_str(uint8_t v) { return v == (VIA_SAP | VIA_RAV) ? "SAP+RAVENNA" : v == VIA_RAV ? "RAVENNA" : "SAP"; }
+
+/* store a session found through 'via' at idx (-1 = new). The same stream (group:port) seen through
+ * the other way is merged into one entry, which keeps its uid. */
+static void sess_put(int idx, sess_t *s, uint8_t via)
+{
+    if (idx < 0)
+        for (int i = 0; i < NSESS && idx < 0; i++)
+            if (s_sess[i].used && s_sess[i].mcast == s->mcast && s_sess[i].port == s->port) idx = i;
+    int isnew = idx < 0;
+    if (isnew) for (int i = 0; i < NSESS && idx < 0; i++) if (!s_sess[i].used) idx = i;
+    if (idx < 0) return;                        /* table full */
+    sess_t o = s_sess[idx];
+    sess_t *d = &s_sess[idx];
+    *d = *s;
+    d->used = 1;
+    if (isnew) { if (!s_uid_next) s_uid_next = 1; d->uid = s_uid_next++; d->via = via; }
+    else
+    {
+        d->uid = o.uid;
+        d->via = (uint8_t)(o.via | via);
+        if (via == VIA_SAP) d->rhash = o.rhash;
+        else { d->hash = o.hash; d->t_last = o.t_last; }
+    }
+    if (isnew || !(o.via & via))
+        printf("AES67: found '%s' %s:%u %u ch %s/%lu from %s (%s)\r\n", d->name, Net_IpStr(d->mcast), d->port, d->ch,
+               d->bps == 3 ? "L24" : "L16", (unsigned long)d->rate, Net_IpStr(d->src_ip), via_str(d->via));
+}
+
+static void sess_unvia(int i, uint8_t via, const char *why)
+{
+    s_sess[i].via &= (uint8_t)~via;
+    if (s_sess[i].via) return;
+    printf("AES67: session '%s' gone (%s)\r\n", s_sess[i].name, why);
+    s_sess[i].used = 0;
+}
+
 /* ================================================================== SAP */
 static void sap_send(int del)
 {
@@ -281,24 +328,48 @@ static void sap_rx(const udp_info_t *u, const uint8_t *d, uint32_t len)
         if (k >= n) return;
         t += k + 1; n -= k + 1;
     }
-    int idx = -1, fr = -1;
+    int idx = -1;
     for (int i = 0; i < NSESS; i++)
-    {
-        if (s_sess[i].used && s_sess[i].src_ip == orig && s_sess[i].hash == hash) idx = i;
-        if (!s_sess[i].used && fr < 0) fr = i;
-    }
-    if (del) { if (idx >= 0) { printf("AES67: session '%s' deleted\r\n", s_sess[idx].name); s_sess[idx].used = 0; } return; }
+        if (s_sess[i].used && (s_sess[i].via & VIA_SAP) && s_sess[i].src_ip == orig && s_sess[i].hash == hash) idx = i;
+    if (del) { if (idx >= 0) sess_unvia(idx, VIA_SAP, "SAP deletion"); return; }
     sess_t s;
     if (!sdp_parse(t, n, &s)) return;
-    s.used = 1; s.src_ip = orig; s.hash = hash; s.t_last = Sys_Ms();
-    if (idx < 0)
-    {
-        if (fr < 0) return;
-        idx = fr;
-        printf("AES67: found '%s' %s:%u %u ch %s/%lu from %s\r\n", s.name, Net_IpStr(s.mcast), s.port, s.ch,
-               s.bps == 3 ? "L24" : "L16", (unsigned long)s.rate, Net_IpStr(orig));
-    }
-    s_sess[idx] = s;
+    s.src_ip = orig; s.hash = hash; s.t_last = Sys_Ms();
+    sess_put(idx, &s, VIA_SAP);
+}
+
+/* ================================================================== RAVENNA (ravc.c) */
+static uint16_t name_hash(const char *n)
+{
+    uint32_t h = 2166136261u;
+    for (; *n; n++) h = (h ^ (uint8_t)tolower((unsigned char)*n)) * 16777619u;
+    return (uint16_t)(h ^ h >> 16);
+}
+
+static int rav_find(uint32_t ip, uint16_t rh)
+{
+    for (int i = 0; i < NSESS; i++)
+        if (s_sess[i].used && (s_sess[i].via & VIA_RAV) && s_sess[i].src_ip == ip && s_sess[i].rhash == rh) return i;
+    return -1;
+}
+
+/* SDP of a RAVENNA session (RTSP DESCRIBE): 0 = ok, < 0 = not receivable */
+int Aes67_RavSdp(uint32_t ip, const char *inst, const char *sdp, uint32_t len)
+{
+    sess_t s;
+    if (!sdp_parse(sdp, len, &s)) return -1;    /* not L16 / L24 audio */
+    if ((s.mcast >> 28) != 0xE) return -2;      /* unicast streams: not supported */
+    if (!s.name[0]) { strncpy(s.name, inst, sizeof(s.name) - 1); s.name[sizeof(s.name) - 1] = 0; }
+    s.src_ip = ip;
+    s.rhash = name_hash(inst);
+    sess_put(rav_find(ip, s.rhash), &s, VIA_RAV);
+    return 0;
+}
+
+void Aes67_RavGone(uint32_t ip, const char *inst)
+{
+    int i = rav_find(ip, name_hash(inst));
+    if (i >= 0) sess_unvia(i, VIA_RAV, "RAVENNA");
 }
 
 /* ================================================================== RX */
@@ -446,9 +517,9 @@ static void rx_choose(void)
 {
     uint32_t now = Sys_Ms();
     for (int i = 0; i < NSESS; i++)             /* SAP timeout (5 min), unless it is playing */
-        if (s_sess[i].used && Sys_Due(now, s_sess[i].t_last + 300000u) &&
-            !(s_rx_on && s_sess[i].src_ip == s_rxs.src_ip && s_sess[i].hash == s_rxs.hash))
-            s_sess[i].used = 0;
+        if (s_sess[i].used && (s_sess[i].via & VIA_SAP) && Sys_Due(now, s_sess[i].t_last + 300000u) &&
+            !(s_rx_on && s_sess[i].uid == s_rxs.uid))
+            sess_unvia(i, VIA_SAP, "SAP timeout");
     if (s_rx_fixed_on)                           /* connected by an NMOS controller */
     {
         const sess_t *f = &s_rx_fixed;
@@ -460,6 +531,9 @@ static void rx_choose(void)
     }
     if (!strcmp(s_rx_want, "-")) { rx_stop(); return; }
     int pick = -1;
+    if (!s_rx_want[0] && s_rx_on)               /* auto: stay on the current stream while it exists */
+        for (int i = 0; i < NSESS && pick < 0; i++)
+            if (s_sess[i].used && s_sess[i].uid == s_rxs.uid && s_sess[i].rate == SHM.sample_rate) pick = i;
     for (int i = 0; i < NSESS && pick < 0; i++)
     {
         const sess_t *s = &s_sess[i];
@@ -472,7 +546,7 @@ static void rx_choose(void)
         {
             int still = 0;
             for (int i = 0; i < NSESS; i++)
-                if (s_sess[i].used && s_sess[i].src_ip == s_rxs.src_ip && s_sess[i].hash == s_rxs.hash) still = 1;
+                if (s_sess[i].used && s_sess[i].uid == s_rxs.uid) still = 1;
             if (!still || s_rxs.rate != SHM.sample_rate) rx_stop();
         }
         return;
@@ -482,6 +556,7 @@ static void rx_choose(void)
         s->bps == s_rxs.bps && s->ts_off == s_rxs.ts_off)
     {
         s_rxs.t_last = s->t_last;
+        s_rxs.uid = s->uid;                      /* same stream, possibly a new entry */
         return;
     }
     rx_start(s);
@@ -635,7 +710,8 @@ static void tx_stop(void)
 }
 
 /* ================================================================== RTSP (RAVENNA session description) */
-static uint32_t rtsp_rx(tcp_conn_t *c, const uint8_t *req, uint32_t len)
+/* also reached through the HTTP server on port 80 (nmos.c): Merging devices serve RTSP there */
+uint32_t Aes67_RtspRx(tcp_conn_t *c, const uint8_t *req, uint32_t len)
 {
     const char *r = (const char *)req;
     uint32_t end = 0;
@@ -651,9 +727,43 @@ static uint32_t rtsp_rx(tcp_conn_t *c, const uint8_t *req, uint32_t len)
             cseq[n] = 0;
             break;
         }
+    /* DESCRIBE .../by-name/<url-encoded name>: only our session's name (the device record
+     * "<host>._rtsp._tcp" in mdns.c must not look like a second stream). Other paths (by-id,
+     * the bare URL) keep getting the one SDP, as before. */
+    int other = 0;
+    if (s_diag)                                 /* Eg1: log RTSP requests (who asks for our SDP?) */
+    {
+        uint32_t le = 0;
+        while (le < end && r[le] != '\r' && le < 120) le++;
+        printf("AES67: %lu ms RTSP %.*s\r\n", (unsigned long)Sys_Ms(), (int)le, r);
+    }
+    if (!strncmp(r, "DESCRIBE ", 9))
+    {
+        const char *u = r + 9, *ue = u;
+        while (ue < r + end && *ue != ' ' && *ue != '\r') ue++;
+        const char *bn = 0;
+        for (const char *q = u; q + 9 <= ue; q++) if (!memcmp(q, "/by-name/", 9)) { bn = q + 9; break; }
+        if (bn)
+        {
+            char name[48];
+            uint32_t k = 0;
+            for (const char *q = bn; q < ue && k < sizeof(name) - 1; q++)
+            {
+                if (*q == '%' && q + 2 < ue)
+                {
+                    char h[3] = { q[1], q[2], 0 };
+                    name[k++] = (char)strtoul(h, 0, 16);
+                    q += 2;
+                }
+                else name[k++] = *q;
+            }
+            name[k] = 0;
+            other = strcmp(name, s_tx_name) != 0;
+        }
+    }
     static char out[1400];
     int n;
-    if (!strncmp(r, "DESCRIBE ", 9) && s_tx_on)
+    if (!strncmp(r, "DESCRIBE ", 9) && s_tx_on && !other)
     {
         uint32_t sl = (uint32_t)strlen(s_sdp);
         n = snprintf(out, sizeof(out), "RTSP/1.0 200 OK\r\nCSeq: %s\r\nContent-Type: application/sdp\r\n"
@@ -670,6 +780,27 @@ static uint32_t rtsp_rx(tcp_conn_t *c, const uint8_t *req, uint32_t len)
     return end;
 }
 
+/* streams for the V3F / web page (SHM.rxl) */
+static uint32_t s_t_list;
+static void publish_list(void)
+{
+    uint32_t n = 0;
+    for (int i = 0; i < NSESS && n < 20u; i++)
+    {
+        const sess_t *s = &s_sess[i];
+        if (!s->used) continue;
+        for (int k = 0; k < 32; k++) SHM.rxl[n].name[k] = s->name[k];
+        SHM.rxl[n].name[31] = 0;
+        SHM.rxl[n].ch = s->ch;
+        SHM.rxl[n].rate_k = (uint8_t)(s->rate / 1000u);
+        SHM.rxl[n].via = s->via;
+        SHM.rxl[n].flags = (uint8_t)((s_rx_on && s->uid == s_rxs.uid) ? 1u : 0u);
+        n++;
+    }
+    SHM.rxl_n = n;
+    SHM.rxl_seq++;
+}
+
 /* ================================================================== API */
 void Aes67_Init(void)
 {
@@ -679,7 +810,7 @@ void Aes67_Init(void)
     s_seq = (uint16_t)(s_ssrc >> 7);
     Net_UdpBind(SAP_PORT, sap_rx);
     Net_Join(SAP_GROUP);
-    Net_TcpListen(RTSP_PORT, rtsp_rx);
+    Net_TcpListen(RTSP_PORT, Aes67_RtspRx);
 }
 
 void Aes67_Poll(void)
@@ -711,6 +842,19 @@ void Aes67_Poll(void)
         s_t_sap = now + (s_sap_n < 3 ? 2000u : 30000u);
         if (s_sap_n < 3) s_sap_n++;
     }
+    {                                            /* receive choice saved by the V3F (web page) */
+        static uint32_t want_seq;
+        if (SHM.rx_want_seq != want_seq)
+        {
+            want_seq = SHM.rx_want_seq;
+            for (int i = 0; i < 31; i++) s_rx_want[i] = SHM.rx_want[i];
+            s_rx_want[31] = 0;
+            s_rx_fixed_on = 0;                   /* like the console: overrides an NMOS connection */
+            s_t_choose = now;
+            printf("AES67: receive '%s' (setting)\r\n", s_rx_want[0] ? s_rx_want : "(auto)");
+        }
+    }
+    if (Sys_Due(now, s_t_list)) { s_t_list = now + 500u; publish_list(); }
     if (s_active && ready && Sys_Due(now, s_t_choose)) { s_t_choose = now + 500; rx_choose(); }
     if (s_rx_on && (!ready || !s_active)) rx_stop();
     if (s_active) playout();
@@ -727,6 +871,8 @@ void Aes67_Poll(void)
     if (s_tx_on) f |= NETF_TX_ON;
     SHM.net_flags = f;
     SHM.net_ip = g_net.ip;
+    SHM.net_mask = g_net.mask;
+    SHM.net_ip_mode = g_net.ip_mode;
     SHM.ptp_offset_ns = Ptp_OffsetNs();
 }
 
@@ -755,24 +901,27 @@ static void list_sessions(void)
     {
         const sess_t *s = &s_sess[i];
         if (!s->used) continue;
-        printf("  %d: '%s' %s:%u %u ch %s/%lu ptime %u us offset %lu from %s%s\r\n", i, s->name, Net_IpStr(s->mcast),
+        printf("  %d: '%s' %s:%u %u ch %s/%lu ptime %u us offset %lu from %s (%s)%s\r\n", i, s->name, Net_IpStr(s->mcast),
                s->port, s->ch, s->bps == 3 ? "L24" : "L16", (unsigned long)s->rate, s->ptime_us,
-               (unsigned long)s->ts_off, Net_IpStr(s->src_ip),
-               (s_rx_on && s->src_ip == s_rxs.src_ip && s->hash == s_rxs.hash) ? "  <- receiving" : "");
+               (unsigned long)s->ts_off, Net_IpStr(s->src_ip), via_str(s->via),
+               (s_rx_on && s->uid == s_rxs.uid) ? "  <- receiving" : "");
         n++;
     }
-    if (!n) printf("  (no SAP sessions)\r\n");
+    if (!n) printf("  (no sessions)\r\n");
 }
 
 /* console (V3F 'E' + text + Enter):
  *   E        status            El      list SAP sessions
  *   Er<n>    receive session n Er      auto              Er-   receive off
- *   Ed<ms>   playout delay     Ep<n>   PTP priority1     Ea<0|1|2> audio source (none/USB/AES67) */
+ *   Ed<ms>   playout delay     Ep<n>   PTP priority1     Ea<0|1|2> audio source (none/USB/AES67)
+ *   Et<n>    frames per TX packet (48 / 32 / 24 / 16 / 12 / 6)
+ *   Ev       RAVENNA sources (mDNS + DESCRIBE)  Ev1/Ev0 log them */
 void Aes67_Command(const char *c)
 {
     switch (c[0])
     {
     case 'l': list_sessions(); return;
+    case 'v': if (c[1]) Ravc_Log(atoi(c + 1)); else Ravc_Print(); return;   /* RAVENNA sources (ravc.c) */
     case 'r':
         if (c[1] == '-') strcpy(s_rx_want, "-");
         else if (c[1] >= '0' && c[1] <= '9')
@@ -802,7 +951,7 @@ void Aes67_Command(const char *c)
     case 't':
     {
         int f = atoi(c + 1);
-        if (f == 48 || f == 24 || f == 12 || f == 6) s_pkt_frames = (uint32_t)f;
+        if (f == 48 || f == 32 || f == 24 || f == 16 || f == 12 || f == 6) s_pkt_frames = (uint32_t)f;
         printf("AES67: %lu frames per TX packet\r\n", (unsigned long)s_pkt_frames);
         return;
     }

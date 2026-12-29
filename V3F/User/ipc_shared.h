@@ -121,6 +121,23 @@ typedef struct
      * meter_peak, relative to full scale (full-scale square wave = 1.0; writer V5F, updated
      * before meter_seq++; 2026-11-22, for the RMS level number on the display) */
     volatile float    meter_in_ms[2];
+    /* IPv4 address settings (writer V3F, 2026-12-29): net_st_mode 0 = not published yet, 1 = automatic
+     * (DHCP, 169.254/16 fallback), 2 = static net_st_ip / net_st_mask / net_st_gw (gw 0 = none).
+     * The V5F applies a change once the values have been stable for 1 s (the web page sends them
+     * one by one); the first values after boot at once. */
+    volatile uint32_t net_st_mode, net_st_ip, net_st_mask, net_st_gw;
+    /* current address (writer V5F, next to net_ip): NET_IP_* mode (0 none, 1 DHCP, 2 link-local,
+     * 3 static) and netmask */
+    volatile uint32_t net_ip_mode, net_mask;
+    /* receive stream (writer V3F, saved setting, 2026-12-29): "" = automatic (first stream at the
+     * rate), "-" = off, else the session name. The V3F rewrites it whenever rx_want_seq differs
+     * from its own counter (the V5F clears SHM at its boot); the V5F applies each new seq. */
+    volatile uint32_t rx_want_seq;
+    volatile char     rx_want[32];
+    /* streams the V5F can receive, SAP and RAVENNA (writer V5F, every 0.5 s; rxl_seq++ after each
+     * update): flags bit 0 = being received */
+    volatile uint32_t rxl_seq, rxl_n;
+    volatile struct { char name[32]; uint8_t ch, rate_k, via, flags; } rxl[20];
 } ipc_shared_t;
 
 _Static_assert(sizeof(ipc_shared_t) <= 0xFF0u, "ipc_shared_t overlaps the boot flag");

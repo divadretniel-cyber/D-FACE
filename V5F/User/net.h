@@ -4,7 +4,7 @@
  * net.h - minimal IPv4 stack for the AES67 functions on the V5F (polled, no OS):
  * ARP (reply + cache, learned from received frames), ICMP echo, IGMPv2 membership,
  * UDP send/receive with per-port handlers, DHCP client with IPv4 link-local fallback
- * (169.254/16, RFC 3927 style), and a small TCP server (a few connections, one request
+ * (169.254/16, RFC 3927 style) or a static address, and a small TCP server (a few connections, one request
  * buffer each, enough for RTSP DESCRIBE).
  * IP addresses are host-order uint32_t.
  */
@@ -29,6 +29,12 @@ void Net_Init(void);
 void Net_Poll(void);                    /* Eth_Poll + address management + IGMP */
 int  Net_Ready(void);                   /* link up and an address configured */
 uint32_t Net_AddrSeq(void);             /* +1 whenever the address changes (re-announce streams) */
+/* Address configuration (V3F settings through SHM, V5F main.c): ip 0 = automatic (DHCP with
+ * 169.254/16 fallback), else a static ip / mask / gw (gw 0 = none). Takes effect at once, also
+ * while the link is up. An invalid static address is logged and treated as automatic. Until the
+ * first call (at most 3 s after boot) the stack waits before it starts DHCP. */
+void Net_SetAddrConfig(uint32_t ip, uint32_t mask, uint32_t gw);
+uint32_t Net_Conflicts(void);           /* ARP frames from another MAC claiming our address */
 
 /* ---- UDP ---- */
 typedef struct
@@ -63,6 +69,14 @@ void Net_TcpListen(uint16_t port, tcp_handler_t h);
 int  Net_TcpSend(tcp_conn_t *c, const void *data, uint32_t len);   /* one segment, <= 1400 B */
 void Net_TcpClose(tcp_conn_t *c);
 int  Net_TcpSendClose(tcp_conn_t *c, const void *data, uint32_t len);   /* reply + FIN */
+/* TCP client: connect to ip:port and send req (<= 1400 B, must stay valid until sent) once the
+ * connection is up; received data goes to h as for a server. Returns a handle (>= 0) or -1 (no
+ * free connection / no address). The connection ends by Net_TcpClose (from h), the peer, a
+ * timeout (3 s for ARP, SYN retries) or Net_TcpAbort. */
+int  Net_TcpConnect(uint32_t ip, uint16_t port, tcp_handler_t h, const void *req, uint32_t len);
+int  Net_TcpAlive(int handle);          /* the connection behind handle still exists */
+int  Net_TcpHandleOf(tcp_conn_t *c);    /* handle of a client connection, -1 for server ones */
+void Net_TcpAbort(int handle);          /* RST + free, if it still exists */
 
 /* PTP TX timestamps are delivered here by eth.c (the tag is the PTP code's) */
 void Ptp_TxTimestamp(uint32_t tag, const eth_ts_t *ts);

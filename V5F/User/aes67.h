@@ -26,6 +26,9 @@ const char *Aes67_TxSdp(void);
 uint32_t    Aes67_TxSdpSeq(void);      /* +1 when the SDP changes */
 uint32_t    Aes67_TxGroup(void);
 int         Aes67_TxChannels(void);
+struct tcp_conn;
+/* RTSP request handler (TCP 554, and RTSP requests arriving at the HTTP server on port 80) */
+uint32_t    Aes67_RtspRx(struct tcp_conn *c, const uint8_t *req, uint32_t len);
 
 /* for nmos.c (IS-05 receiver control) */
 int  Aes67_RxConnect(const char *sdp, uint32_t len, const char *sender_id);
@@ -36,5 +39,8 @@ int  Aes67_RxState(uint32_t *mcast, uint16_t *port, const char **sender_id);
 void Aes67_SetMap(int out, int in_ch);
 int  Aes67_GetMap(int out);
 int  Aes67_RxChannels(void);         /* channels of the received / connected stream (0 = none) */
+/* for ravc.c: SDP of a RAVENNA session found by mDNS (0 = ok, < 0 = not receivable) / its goodbye */
+int  Aes67_RavSdp(uint32_t ip, const char *inst, const char *sdp, uint32_t len);
+void Aes67_RavGone(uint32_t ip, const char *inst);
 
 #endif

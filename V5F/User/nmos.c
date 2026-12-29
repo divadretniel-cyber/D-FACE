@@ -347,6 +347,11 @@ static uint32_t http_rx(tcp_conn_t *c, const uint8_t *req, uint32_t len)
     uint32_t hend = 0;
     for (uint32_t i = 0; i + 3 < len; i++) if (!memcmp(r + i, "\r\n\r\n", 4)) { hend = i + 4; break; }
     if (!hend) return len >= TCP_REQ_MAX ? len : 0;
+    {                                           /* RTSP on port 80 (as Merging devices serve it): aes67.c */
+        uint32_t le = 0;
+        while (le < hend && r[le] != '\r') le++;
+        if (le >= 8 && !memcmp(r + le - 8, "RTSP/1.0", 8)) return Aes67_RtspRx(c, req, len);
+    }
     uint32_t clen = 0;
     for (uint32_t i = 0; i + 15 < hend; i++)
         if ((r[i] == 'C' || r[i] == 'c') && !strncasecmp(r + i, "Content-Length:", 15)) { clen = (uint32_t)atoi(r + i + 15); break; }

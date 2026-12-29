@@ -65,6 +65,13 @@ typedef struct
                                * (hi byte 0xFF older -> none) */
     uint8_t mic_gain[2];      /* Mic total gain (preamp + NJW, pad automatic), half-dB 0..143 (0xFF older -> from in_gain/in_pad) */
     uint8_t hiz_gain[2];      /* Hi-Z gain, half-dB + 128, -12..63 (0xFF older -> from in_gain or 0 dB) */
+    uint8_t ip_ver;           /* 1 = ip_* valid (0xFF older -> automatic address) */
+    uint8_t ip_mode;          /* 0 = automatic (DHCP, 169.254 fallback), 1 = static */
+    uint8_t ip_addr[4];       /* static address, a.b.c.d */
+    uint8_t ip_pfx;           /* static netmask as prefix length 8..30 */
+    uint8_t ip_gw[4];         /* static gateway (0.0.0.0 = none) */
+    uint8_t rx_ver;           /* 1 = rx_want valid (0xFF older -> automatic) */
+    char    rx_want[32];      /* network receive stream: "" automatic, "-" off, else the session name */
 } app_settings_t;
 
 int  Settings_Load(app_settings_t *s);        /* 0 = found */

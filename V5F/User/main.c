@@ -18,6 +18,7 @@
 #include "aes67.h"
 #include "mdns.h"
 #include "nmos.h"
+#include "ravc.h"
 #include "../../V3F/User/ipc_shared.h"
 
 /* main-loop load: passes per second and the longest pass (0.1 ms ticks) */
@@ -45,6 +46,29 @@ static void net_console(void)
         Aes67_PrintStatus();
     }
     else Aes67_Command(c);
+}
+
+/* address settings from the V3F (SHM.net_st_*): the first values at once, later changes when
+ * they have been stable for 1 s (the web page sends address, mask, gateway and mode one by one) */
+static void net_addr_config(void)
+{
+    static uint32_t k[4], t_apply;
+    static uint8_t pending, applied;
+    uint32_t c[4] = { SHM.net_st_mode, SHM.net_st_ip, SHM.net_st_mask, SHM.net_st_gw };
+    if (c[0] == 0) return;                          /* not published yet */
+    uint32_t now = Sys_Ms();
+    if (memcmp(c, k, sizeof(c)))
+    {
+        memcpy(k, c, sizeof(c));
+        pending = 1;
+        t_apply = now + (applied ? 1000u : 0u);
+    }
+    if (pending && Sys_Due(now, t_apply))
+    {
+        pending = 0;
+        applied = 1;
+        Net_SetAddrConfig(k[0] == 2 ? k[1] : 0, k[2], k[3]);
+    }
 }
 
 int main(void)
@@ -96,11 +120,13 @@ int main(void)
         TdmLink_Poll();
         Usb_Poll();
         Rta_Poll();                 /* one FFT step per pass */
+        net_addr_config();
         Net_Poll();
         Ptp_Poll();
         Mclk_Poll();
         Aes67_Poll();
         Mdns_Poll();
+        Ravc_Poll();
         net_console();
         SHM.v5f_alive++;
         {

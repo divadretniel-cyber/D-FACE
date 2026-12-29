@@ -403,6 +403,13 @@ static void web_cmd(char *line)
 {
     char *tok[8];
     int nt = 0;
+    if (!strncmp(line, "rx ", 3) || !strcmp(line, "rx"))    /* @rx <name>: receive stream ("" auto, "-" off); names have spaces */
+    {
+        Ui_WebRxWant(line[2] ? line + 3 : "");
+        snprintf(s_webbuf, sizeof(s_webbuf), "@ok %lu\n", (unsigned long)Ui_WebRev());
+        web_out(s_webbuf);
+        return;
+    }
     for (char *p = strtok(line, " \t"); p && nt < 8; p = strtok(0, " \t")) tok[nt++] = p;
     if (!nt) return;
     if (!strcmp(tok[0], "hello"))
@@ -422,10 +429,18 @@ static void web_cmd(char *line)
     else if (!strcmp(tok[0], "set") && nt >= 3)
     {
         int a[3], na = 0;
-        for (int i = 2; i < nt && na < 3; i++) a[na++] = (int)strtol(tok[i], 0, 0);
+        for (int i = 2; i < nt && na < 3; i++) a[na++] = (int)strtoul(tok[i], 0, 0);   /* unsigned: IPv4 addresses need all 32 bits; "-5" still gives -5 */
         int r = Ui_WebSet(tok[1], na, a);
         if (r == 0) snprintf(s_webbuf, sizeof(s_webbuf), "@ok %lu\n", (unsigned long)Ui_WebRev());
         else snprintf(s_webbuf, sizeof(s_webbuf), "@err %s %s\n", r == -1 ? "key" : "args", tok[1]);
+        web_out(s_webbuf);
+    }
+    else if (!strcmp(tok[0], "rxl"))                  /* @rxl -> @R {receivable streams JSON} */
+    {
+        int n = Ui_WebRxList(s_webbuf + 3, sizeof(s_webbuf) - 5);
+        if (n < 0) { web_out("@err overflow\n"); return; }
+        s_webbuf[0] = '@'; s_webbuf[1] = 'R'; s_webbuf[2] = ' ';
+        s_webbuf[3 + n] = '\n'; s_webbuf[4 + n] = 0;
         web_out(s_webbuf);
     }
     else if (!strcmp(tok[0], "eq"))                   /* @eq -> @Q {parametric EQ JSON} */

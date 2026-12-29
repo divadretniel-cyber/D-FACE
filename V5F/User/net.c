@@ -48,9 +48,13 @@ static void set_addr(uint32_t ip, uint32_t mask, uint32_t gw, uint8_t mode)
 {
     if (ip != g_net.ip || mask != g_net.mask || gw != g_net.gw) s_addr_seq++;
     g_net.ip = ip; g_net.mask = mask; g_net.gw = gw; g_net.ip_mode = mode;
+    if (!ip) { printf("NET: address released\r\n"); return; }
     printf("NET: address %s/%lu gw %s (%s)\r\n", Net_IpStr(ip), (unsigned long)(32 - __builtin_ctz(mask ? mask : 1)),
            Net_IpStr(gw), mode == NET_IP_DHCP ? "DHCP" : mode == NET_IP_LINKLOCAL ? "link-local" : "static");
 }
+
+static uint32_t s_conflicts, s_conflict_log_t;
+uint32_t Net_Conflicts(void) { return s_conflicts; }
 
 /* ------------------------------------------------------------------ ARP */
 #define ARP_N 8
@@ -94,6 +98,17 @@ static void arp_rx(const uint8_t *f, uint32_t len)
     if (s_ll_candidate && (spa == s_ll_candidate || (op == 1 && spa == 0 && tpa == s_ll_candidate &&
                                                        memcmp(f + 22, g_net.mac, 6) != 0)))
         s_ll_conflict = 1;
+    if (g_net.ip && spa == g_net.ip && memcmp(f + 22, g_net.mac, 6) != 0)   /* someone else uses our address */
+    {
+        s_conflicts++;
+        if (Sys_Due(Sys_Ms(), s_conflict_log_t))
+        {
+            s_conflict_log_t = Sys_Ms() + 10000u;
+            printf("NET: address conflict: %s is also used by %02X:%02X:%02X:%02X:%02X:%02X\r\n", Net_IpStr(spa),
+                   f[22], f[23], f[24], f[25], f[26], f[27]);
+        }
+        return;                                       /* do not learn our own address for that MAC */
+    }
     if (spa) arp_learn(spa, f + 22);
     if (op == 1 && g_net.ip && tpa == g_net.ip) arp_send(2, f + 22, spa, g_net.ip);
 }
@@ -289,10 +304,15 @@ static void icmp_rx(const uint8_t *rxf, const uint8_t *ip, const uint8_t *m, uin
 /* ------------------------------------------------------------------ TCP */
 #define TCP_N 4
 #define TCP_LISTEN_N 3
-enum { TCP_FREE = 0, TCP_SYNRCVD, TCP_EST, TCP_LASTACK, TCP_FINWAIT };
+enum { TCP_FREE = 0, TCP_SYNRCVD, TCP_EST, TCP_LASTACK, TCP_FINWAIT, TCP_ARP, TCP_SYNSENT };
 struct tcp_conn
 {
     uint8_t  state, retries;
+    uint8_t  client;                     /* opened by Net_TcpConnect */
+    uint16_t gen;                        /* client handle generation */
+    const uint8_t *pend;                 /* client: request to send once established */
+    uint16_t pend_len;
+    uint32_t t_open;
     uint8_t  mac[6];
     uint32_t rip;
     uint16_t rport, lport;
@@ -373,6 +393,47 @@ void Net_TcpClose(tcp_conn_t *c)
     if (c->state == TCP_EST) { tcp_out(c, TF_ACK | TF_FIN, 0, 0); c->state = TCP_FINWAIT; }
 }
 
+/* ---- client ---- */
+static uint16_t s_tcp_gen, s_eph;
+
+int Net_TcpConnect(uint32_t ip, uint16_t port, tcp_handler_t h, const void *req, uint32_t len)
+{
+    if (!Net_Ready() || !ip || len > sizeof(s_tcp[0].seg)) return -1;
+    int k = -1;
+    for (int i = 0; i < TCP_N && k < 0; i++) if (!s_tcp[i].state) k = i;
+    if (k < 0) return -1;                       /* clients never take a busy slot */
+    tcp_conn_t *c = &s_tcp[k];
+    memset(c, 0, sizeof(*c));
+    if (!s_eph) s_eph = (uint16_t)(49152u + rnd() % 8192u);
+    c->lport = s_eph;
+    s_eph = (uint16_t)(s_eph >= 65535u ? 49152u : s_eph + 1u);
+    c->rip = ip; c->rport = port; c->h = h;
+    c->client = 1;
+    c->gen = (uint16_t)(++s_tcp_gen & 0x7FFF);
+    c->pend = (const uint8_t *)req; c->pend_len = (uint16_t)len;
+    c->snd_una = c->snd_nxt = rnd() << 8;
+    c->t_idle = c->t_open = Sys_Ms();
+    c->state = TCP_ARP;                         /* tcp_poll: resolve the next hop, then SYN */
+    return (int)c->gen << 4 | k;
+}
+
+static tcp_conn_t *tcp_by_handle(int h)
+{
+    if (h < 0 || (h & 15) >= TCP_N) return 0;
+    tcp_conn_t *c = &s_tcp[h & 15];
+    return (c->state && c->client && c->gen == (uint16_t)(h >> 4)) ? c : 0;
+}
+int Net_TcpAlive(int h) { return tcp_by_handle(h) != 0; }
+int Net_TcpHandleOf(tcp_conn_t *c) { return c->client ? (int)c->gen << 4 | (int)(c - s_tcp) : -1; }
+
+void Net_TcpAbort(int h)
+{
+    tcp_conn_t *c = tcp_by_handle(h);
+    if (!c) return;
+    if (c->state != TCP_ARP) tcp_raw(c->mac, c->rip, c->lport, c->rport, c->snd_nxt, c->rcv_nxt, TF_RST | TF_ACK, 0, 0, 0);
+    c->state = TCP_FREE;
+}
+
 static void tcp_rx(const uint8_t *rxf, const uint8_t *ip, const uint8_t *t, uint32_t len)
 {
     if (len < 20) return;
@@ -415,6 +476,21 @@ static void tcp_rx(const uint8_t *rxf, const uint8_t *ip, const uint8_t *t, uint
         return;
     }
     c->t_idle = Sys_Ms();
+    if (c->state == TCP_ARP) return;
+    if (c->state == TCP_SYNSENT)                /* client: waiting for SYN+ACK */
+    {
+        if ((fl & TF_ACK) && ack != c->snd_nxt) return;
+        if (fl & TF_RST) { if (fl & TF_ACK) c->state = TCP_FREE; return; }   /* refused */
+        if ((fl & (TF_SYN | TF_ACK)) != (TF_SYN | TF_ACK)) return;
+        c->snd_una = ack;
+        c->rcv_nxt = seq + 1;
+        c->seg_len = 0; c->seg_flags = 0;
+        c->state = TCP_EST;
+        if (c->pend_len) tcp_out(c, TF_ACK | TF_PSH, c->pend, c->pend_len);
+        else tcp_raw(c->mac, rip, lport, rport, c->snd_nxt, c->rcv_nxt, TF_ACK, tcp_win(c), 0, 0);
+        c->pend_len = 0;
+        return;
+    }
     if (fl & TF_RST) { c->state = TCP_FREE; return; }
     if (fl & TF_SYN) { tcp_raw(c->mac, rip, lport, rport, c->snd_nxt - 1, c->rcv_nxt, TF_SYN | TF_ACK, tcp_win(c), 0, 0); return; }
     if (fl & TF_ACK)
@@ -460,6 +536,21 @@ static void tcp_poll(uint32_t now)
     {
         tcp_conn_t *c = &s_tcp[i];
         if (!c->state) continue;
+        if (c->state == TCP_ARP)                    /* client: next hop's MAC, then SYN */
+        {
+            uint32_t hop = (g_net.gw && ((c->rip ^ g_net.ip) & g_net.mask)) ? g_net.gw : c->rip;
+            const uint8_t *m = arp_lookup(hop);
+            if (m)
+            {
+                memcpy(c->mac, m, 6);
+                c->state = TCP_SYNSENT;
+                tcp_out(c, TF_SYN, 0, 0);
+            }
+            else if (Sys_Due(now, c->t_open + 3000u)) c->state = TCP_FREE;
+            continue;
+        }
+        /* our FIN was acknowledged but the peer keeps its side open: free the slot after 2 s */
+        if (c->state == TCP_FINWAIT && c->snd_una == c->snd_nxt && Sys_Due(now, c->t_idle + 2000u)) { c->state = TCP_FREE; continue; }
         if (Sys_Due(now, c->t_idle + 60000u)) { tcp_raw(c->mac, c->rip, c->lport, c->rport, c->snd_nxt, c->rcv_nxt, TF_RST | TF_ACK, 0, 0, 0); c->state = 0; continue; }
         if (c->snd_una != c->snd_nxt && Sys_Due(now, c->t_rtx))
         {
@@ -516,9 +607,11 @@ void Net_Rx(uint8_t *f, uint32_t len, const eth_ts_t *ts)
     }
 }
 
-/* ------------------------------------------------------------------ DHCP + link-local */
-enum { AD_IDLE, AD_DISCOVER, AD_REQUEST, AD_BOUND, AD_LL_PROBE, AD_LL_ANNOUNCE };
+/* ------------------------------------------------------------------ DHCP + link-local + static */
+enum { AD_IDLE, AD_DISCOVER, AD_REQUEST, AD_BOUND, AD_LL_PROBE, AD_LL_ANNOUNCE, AD_START, AD_STATIC };
 static uint8_t s_ad, s_ad_tries, s_ll_n;
+static uint8_t s_cfg_known;                     /* Net_SetAddrConfig called (or 3 s since boot passed) */
+static uint32_t s_st_ip, s_st_mask, s_st_gw;    /* static address, s_st_ip 0 = automatic */
 static uint32_t s_ad_t, s_xid, s_offer_ip, s_server, s_lease, s_bound_t, s_dhcp_retry_t;
 static uint32_t s_offer_mask, s_offer_gw;
 
@@ -592,6 +685,56 @@ static void ll_next_candidate(void)
     s_ad = AD_LL_PROBE; s_ad_tries = 0; s_ad_t = Sys_Ms() + rnd() % 200;
 }
 
+static void static_start(uint32_t now)
+{
+    s_ll_candidate = 0;
+    set_addr(s_st_ip, s_st_mask, s_st_gw, NET_IP_STATIC);
+    igmp_rejoin_all();
+    s_ad = AD_STATIC; s_ad_tries = 0; s_ad_t = now;   /* then two gratuitous ARPs, 1 s apart */
+}
+
+static void auto_start(uint32_t now)
+{
+    if (g_net.ip_mode == NET_IP_STATIC) set_addr(0, 0, 0, NET_IP_NONE);
+    s_ll_candidate = 0;
+    s_xid = rnd() ^ ((uint32_t)g_net.mac[5] << 24);
+    s_ad = AD_DISCOVER; s_ad_tries = 0; s_ad_t = now;
+}
+
+static int mask_ok(uint32_t m) { uint32_t h = ~m; return m && (h & (h + 1u)) == 0; }   /* contiguous */
+
+void Net_SetAddrConfig(uint32_t ip, uint32_t mask, uint32_t gw)
+{
+    if (ip)
+    {
+        uint32_t h = ip & ~mask;
+        uint8_t a = (uint8_t)(ip >> 24);
+        if (!mask_ok(mask) || __builtin_popcount(mask) < 8 || __builtin_popcount(mask) > 30 ||
+            a == 0 || a == 127 || a >= 224 || h == 0 || h == ~mask)
+        {
+            printf("NET: static address %s/%s is not usable - using DHCP / link-local\r\n", Net_IpStr(ip), Net_IpStr(mask));
+            ip = mask = gw = 0;
+        }
+        else if (gw && (((gw ^ ip) & mask) || gw == ip))
+        {
+            printf("NET: gateway %s is not in %s/%s - no gateway\r\n", Net_IpStr(gw), Net_IpStr(ip), Net_IpStr(mask));
+            gw = 0;
+        }
+    }
+    else mask = gw = 0;
+    int changed = !s_cfg_known || ip != s_st_ip || mask != s_st_mask || gw != s_st_gw;
+    int was_known = s_cfg_known;
+    s_cfg_known = 1;
+    s_st_ip = ip; s_st_mask = mask; s_st_gw = gw;
+    if (!changed) return;
+    printf("NET: address mode %s\r\n", ip ? "static" : "automatic (DHCP / link-local)");
+    if (!Eth_LinkUp() || s_ad == AD_START) return;  /* applied at link up / by AD_START */
+    if (!was_known && !ip) return;                  /* boot timeout already started DHCP */
+    uint32_t now = Sys_Ms();
+    if (ip) static_start(now);
+    else if (g_net.ip_mode == NET_IP_STATIC || !g_net.ip) auto_start(now);
+}
+
 static void addr_poll(uint32_t now)
 {
     static int last_link;
@@ -602,8 +745,7 @@ static void addr_poll(uint32_t now)
         if (link)
         {
             printf("NET: link up %d Mbit/s\r\n", Eth_LinkUp());
-            s_xid = rnd() ^ ((uint32_t)g_net.mac[5] << 24);
-            s_ad = AD_DISCOVER; s_ad_tries = 0; s_ad_t = now + 200;
+            s_ad = AD_START; s_ad_t = now + 200;
             igmp_rejoin_all();
         }
         else printf("NET: link down\r\n");
@@ -611,6 +753,22 @@ static void addr_poll(uint32_t now)
     if (!link) return;
     switch (s_ad)
     {
+    case AD_START:                                 /* wait for the address settings (V3F) */
+        if (!Sys_Due(now, s_ad_t)) break;
+        if (!s_cfg_known)
+        {
+            if (now < 3000u) break;
+            s_cfg_known = 1;
+            printf("NET: no address settings from the V3F - DHCP / link-local\r\n");
+        }
+        if (s_st_ip) static_start(now); else auto_start(now);
+        break;
+    case AD_STATIC:
+        if (s_ad_tries >= 2 || !Sys_Due(now, s_ad_t)) break;
+        arp_send(1, 0, g_net.ip, g_net.ip);        /* gratuitous ARP: neighbours update their caches */
+        s_ad_t = now + 1000;
+        s_ad_tries++;
+        break;
     case AD_DISCOVER:
         if (!Sys_Due(now, s_ad_t)) break;
         if (s_ad_tries >= 3 && g_net.ip_mode != NET_IP_LINKLOCAL && !s_ll_candidate) { ll_next_candidate(); break; }
@@ -688,6 +846,9 @@ void Net_Poll(void)
 
 void Net_PrintStatus(void)
 {
-    printf("NET %s %s/%s gw %s, rx ip %lu (udp unbound %lu), dhcp state %u\r\n", g_net.host, Net_IpStr(g_net.ip),
-           Net_IpStr(g_net.mask), Net_IpStr(g_net.gw), (unsigned long)s_rx_ip, (unsigned long)s_rx_udp_unbound, s_ad);
+    static const char *const mode[] = { "none", "DHCP", "link-local", "static" };
+    printf("NET %s %s/%s gw %s (%s, setting %s), rx ip %lu (udp unbound %lu), addr state %u, conflicts %lu\r\n",
+           g_net.host, Net_IpStr(g_net.ip), Net_IpStr(g_net.mask), Net_IpStr(g_net.gw), mode[g_net.ip_mode & 3],
+           !s_cfg_known ? "pending" : s_st_ip ? "static" : "auto", (unsigned long)s_rx_ip, (unsigned long)s_rx_udp_unbound,
+           s_ad, (unsigned long)s_conflicts);
 }
